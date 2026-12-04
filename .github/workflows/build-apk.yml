@@ -9,6 +9,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -41,3 +43,8 @@ jobs:
           path: build/app/outputs/flutter-apk/*.apk
           retention-days: 3
           if-no-files-found: error
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1 build/app/outputs/flutter-apk/app-release.apk --title "PixEz Sort v1" --notes "ブックマーク数順ソート付き PixEz (v1). APK for sideloading." || gh release upload v1 build/app/outputs/flutter-apk/app-release.apk --clobber
