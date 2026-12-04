@@ -143,3 +143,71 @@ in the fork assessment.
    (out of scope — the target device is the Galaxy phone).
 7. **GPL-3.0** (upstream licence) still applies to this modified
    source.
+
+---
+
+# PixEz Sort — v2 changes
+
+v2 builds on v1 (same working copy). One behaviour change plus CI
+housekeeping.
+
+## Whole-list sort (`lib/lighting/lighting_store.dart`)
+
+In v1 the bookmark-count sort only re-ordered items that were
+already loaded, so turning the toggle ON effectively sorted just
+the first page until the user scrolled. In v2, when
+`LightSource.sortByBookmarks` is ON, a successful `fetch()` now
+automatically keeps fetching subsequent pages and sorts the
+**whole fetched set** by bookmark count.
+
+- New helper `_fetchRemainingPagesForSort()` calls the existing
+  `fetchNext()` (reused as-is — it re-sorts after every append,
+  manages `_lock` itself, and is the `@action`, so still no new
+  MobX members and `lighting_store.g.dart` is unchanged).
+- **Caps** (to bound API calls): at most **9 extra pages** and at
+  most **300 items** — about 10 pages total at 30 items per page.
+  The loop also stops early when a page adds no new items
+  (protects against a repeating `nextUrl`), when `nextUrl` runs
+  out, or when `fetchNext()` returns false (error).
+- `fetch()` was restructured minimally to support this: the
+  in-try `return true` / in-catch `return false` became a local
+  `bool success` flag; after the existing try/catch/finally
+  (glance insert, refresh-controller calls and error handling are
+  unchanged), a successful fetch with the sort flag ON awaits
+  `_fetchRemainingPagesForSort()` and then returns `success`.
+  Callers see the same `Future<bool>` contract as before.
+- When the flag is OFF, behaviour is exactly the upstream/v1
+  behaviour: no extra requests are made.
+
+## Deleted upstream workflows
+
+Deleted `.github/workflows/build_windows.yml`,
+`.github/workflows/build_linux.yml`, and
+`.github/workflows/build_ios.yml`. Only
+`.github/workflows/build-apk.yml` (unchanged) remains.
+
+Why: the repository is now **private**, and on the GitHub Free
+plan private repositories get **2,000 Actions minutes/month**.
+The upstream Windows/Linux/iOS workflows trigger on every push
+and took roughly **20–40 minutes each** per run, so a single push
+could burn a large share of the monthly quota building desktop
+and iOS binaries this project never uses. The APK workflow is the
+only one needed.
+
+## Risks / unverified points (v2)
+
+1. **Not built.** As with v1, nothing here has been compiled
+   locally (no Flutter toolchain in the VM); correctness can only
+   be verified by the next GitHub Actions build and on device.
+2. **Refresh-controller chatter**: each chained `fetchNext()`
+   call also fires `easyRefreshController.finishLoad(...)`, so a
+   v2 fetch can call it up to ~10 times in a row. This is expected
+   to be harmless (the calls just report load success), but the
+   pull-to-load UI behaviour during the auto-fetch has not been
+   observed on a real device.
+3. **Latency / data use**: with the toggle ON, opening one of the
+   three lists now costs up to ~10 API requests back-to-back
+   instead of 1. That is the intended trade-off for a whole-list
+   sort, and the caps keep it bounded, but first paint is slower
+   than v1 while the extra pages stream in (items re-sort live as
+   each page arrives).
