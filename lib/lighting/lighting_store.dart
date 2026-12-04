@@ -177,12 +177,15 @@ abstract class _LightingStoreBase with Store {
   // subsequent pages after the initial fetch() so the final sorted
   // order covers the whole fetched set, not just the first page.
   //
-  // Caps bound the extra API traffic: at most 99 extra pages and at
-  // most 3000 items (about 100 pages total at 30 items per page;
-  // raised from 300 in v2.2 at the user's request). The loop also
+  // Caps bound the extra API traffic: at most 999 extra pages and
+  // at most 30000 items (about 1000 pages total at 30 items per
+  // page). Raised in stages (300 -> 3000 -> 30000) at the user's
+  // request: his bookmark collection is about 20000 items, and any
+  // lower cap means the sorted #1 is not the true #1. The loop also
   // stops as soon as a page adds no new items, which protects
   // against a nextUrl that repeats without progress, and when
-  // fetchNext() reports failure.
+  // fetchNext() reports failure (e.g. Pixiv rate limiting), leaving
+  // a correctly sorted partial list.
   //
   // fetchNext() is reused as-is: it re-sorts after every append (v1),
   // manages _lock itself, and is the @action, so no new MobX members
@@ -191,8 +194,8 @@ abstract class _LightingStoreBase with Store {
     var extraPages = 0;
     while (nextUrl != null &&
         nextUrl!.isNotEmpty &&
-        extraPages < 99 &&
-        iStores.length < 3000) {
+        extraPages < 999 &&
+        iStores.length < 30000) {
       final before = iStores.length;
       final ok = await fetchNext();
       if (!ok) break;
