@@ -37,6 +37,9 @@ abstract class LightSource {
 
   // PixEz Sort (v1): opt-in, defaults to OFF. When true, LightingStore
   // keeps the already-loaded items sorted by totalBookmarks descending.
+  // PixEz Sort (v2): when true, fetch() additionally auto-fetches the
+  // following pages (see _fetchRemainingPagesForSort) so the whole
+  // fetched set — not just the first page — is sorted.
   // Plain field on purpose: no @observable/@action members are added
   // anywhere for this feature, so lighting_store.g.dart does NOT need
   // MobX build_runner regeneration.
@@ -127,6 +130,7 @@ abstract class _LightingStoreBase with Store {
     nextUrl = null;
     errorMessage = null;
     refreshing = true;
+    bool success = false;
     try {
       Response? result = null;
       if (source is ApiSource) {
@@ -155,14 +159,44 @@ abstract class _LightingStoreBase with Store {
         );
       }
       easyRefreshController?.finishRefresh(IndicatorResult.success);
-      return true;
+      success = true;
     } catch (e) {
       refreshing = false;
       errorMessage = e.toString();
       easyRefreshController?.finishRefresh(IndicatorResult.fail);
-      return false;
     } finally {
       _lock = false;
+    }
+    if (success && source.sortByBookmarks) {
+      await _fetchRemainingPagesForSort();
+    }
+    return success;
+  }
+
+  // PixEz Sort (v2): when bookmark-count sort is ON, keep fetching
+  // subsequent pages after the initial fetch() so the final sorted
+  // order covers the whole fetched set, not just the first page.
+  //
+  // Caps bound the extra API traffic: at most 9 extra pages and at
+  // most 300 items (about 10 pages total at 30 items per page). The
+  // loop also stops as soon as a page adds no new items, which
+  // protects against a nextUrl that repeats without progress, and
+  // when fetchNext() reports failure.
+  //
+  // fetchNext() is reused as-is: it re-sorts after every append (v1),
+  // manages _lock itself, and is the @action, so no new MobX members
+  // are needed here.
+  Future<void> _fetchRemainingPagesForSort() async {
+    var extraPages = 0;
+    while (nextUrl != null &&
+        nextUrl!.isNotEmpty &&
+        extraPages < 9 &&
+        iStores.length < 300) {
+      final before = iStores.length;
+      final ok = await fetchNext();
+      if (!ok) break;
+      extraPages++;
+      if (iStores.length <= before) break;
     }
   }
 
