@@ -211,3 +211,21 @@ only one needed.
    sort, and the caps keep it bounded, but first paint is slower
    than v1 while the extra pages stream in (items re-sort live as
    each page arrives).
+
+---
+
+# PixEz Sort — v2.1 workflow fix
+
+Run #4 (v2) failed twice for infrastructure reasons, not code:
+attempt 1 lost the hosted runner mid-build; attempt 2 (re-run)
+failed in `:app:mergeReleaseNativeLibs` with
+`No space left on device` while Jetifier transformed the Flutter
+x86_64 engine jar. All Dart/build_runner steps had succeeded.
+
+Fix in `.github/workflows/build-apk.yml`:
+- New "Free disk space" step after checkout (removes preinstalled
+  dotnet / GHC / Boost / Android system images this build never
+  uses).
+- Build now targets `android-arm64` only (the Galaxy device ABI):
+  skips the x86_64 engine jar entirely, roughly halves APK size
+  and build disk usage.
