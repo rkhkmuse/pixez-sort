@@ -229,3 +229,15 @@ Fix in `.github/workflows/build-apk.yml`:
 - Build now targets `android-arm64` only (the Galaxy device ABI):
   skips the x86_64 engine jar entirely, roughly halves APK size
   and build disk usage.
+
+---
+
+# PixEz Sort — v2.2
+
+- Whole-list sort fetch cap raised from 300 items / 10 pages to
+  3000 items / 100 pages (user: with only 300, the sorted #1 was
+  not the true #1 of the whole list).
+- Fixed release signing: keytool-generated keystore committed as
+  pixezsort.keystore.b64 (password in repository secrets), with a
+  keytool readability check before the build. All builds from #10
+  on share this signature, so APKs install as updates.
