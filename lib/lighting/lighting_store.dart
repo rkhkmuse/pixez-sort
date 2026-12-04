@@ -19,6 +19,7 @@ import 'package:easy_refresh/easy_refresh.dart';
 import 'package:mobx/mobx.dart';
 import 'package:pixez/exts.dart';
 import 'package:pixez/main.dart';
+import 'package:pixez/models/bookmark_cache.dart';
 import 'package:pixez/models/glance_illust_persist.dart';
 import 'package:pixez/models/illust.dart';
 import 'package:pixez/models/recommend.dart';
@@ -44,6 +45,17 @@ abstract class LightSource {
   // anywhere for this feature, so lighting_store.g.dart does NOT need
   // MobX build_runner regeneration.
   bool sortByBookmarks = false;
+
+  // PixEz Sort (v3): bookmark cache opt-in, set only by the user
+  // bookmark page. When useBookmarkCache is true (and sortByBookmarks
+  // is on), LightingStore serves the list from the local JSON cache
+  // (models/bookmark_cache.dart) and syncs it in the background.
+  // Plain fields for the same no-codegen reason as sortByBookmarks.
+  bool useBookmarkCache = false;
+  int? bookmarkUserId;
+  String? bookmarkRestrict;
+  String? bookmarkTag; // page's selected bookmark tag, if any
+  String? bookmarkWorkTag; // client-side work-tag filter, if any
 }
 
 class ApiSource extends LightSource {
@@ -123,6 +135,54 @@ abstract class _LightingStoreBase with Store {
 
   bool _lock = false;
 
+  // PixEz Sort (v3): ids seen by the current network pass, used to
+  // prune cache entries that were un-bookmarked elsewhere.
+  final Set<int> _cacheSeen = <int>{};
+  bool _cacheSyncRunning = false;
+
+  bool get _cacheMode =>
+      source.useBookmarkCache &&
+      source.sortByBookmarks &&
+      source.bookmarkUserId != null;
+
+  String get _cacheRestrict => source.bookmarkRestrict ?? 'public';
+
+  void _fillFromCache(BookmarkCache cache) {
+    final items = cache.query(
+      restrict: source.bookmarkRestrict,
+      myTag: source.bookmarkTag,
+      workTag: source.bookmarkWorkTag,
+    );
+    iStores
+      ..clear()
+      ..addAll(items.map((e) => IllustStore(e.id, e)));
+  }
+
+  // Serves the list from the cache when possible. Returns false to
+  // fall through to the normal network flow (no cache yet, or no
+  // tag-membership data for the page's selected bookmark tag).
+  Future<bool> _tryServeFromCache() async {
+    try {
+      final cache = BookmarkCache.forUser(source.bookmarkUserId!);
+      await cache.load();
+      if (cache.entries.isEmpty) return false;
+      final tag = source.bookmarkTag;
+      if (tag != null &&
+          !cache.entries.any((e) =>
+              e.restrict == _cacheRestrict && e.myTags.contains(tag))) {
+        return false;
+      }
+      _fillFromCache(cache);
+      nextUrl = null;
+      refreshing = false;
+      easyRefreshController?.finishRefresh(IndicatorResult.success);
+      _syncBookmarkCacheInBackground();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   @action
   Future<bool> fetch({String? url, bool force = false}) async {
     if (_lock) return false;
@@ -130,6 +190,14 @@ abstract class _LightingStoreBase with Store {
     nextUrl = null;
     errorMessage = null;
     refreshing = true;
+    // PixEz Sort (v3): cache fast path (see _tryServeFromCache).
+    if (_cacheMode) {
+      final served = await _tryServeFromCache();
+      if (served) {
+        _lock = false;
+        return true;
+      }
+    }
     bool success = false;
     try {
       Response? result = null;
@@ -145,6 +213,16 @@ abstract class _LightingStoreBase with Store {
       iStores.clear();
       iStores.addAll(recommend.illusts.map((e) => IllustStore(e.id, e)));
       _sortIStoresByBookmarks();
+      // PixEz Sort (v3): record this page in the bookmark cache.
+      if (_cacheMode) {
+        final cache = BookmarkCache.forUser(source.bookmarkUserId!);
+        await cache.load();
+        _cacheSeen
+          ..clear()
+          ..addAll(recommend.illusts.map((e) => e.id));
+        cache.upsertAll(recommend.illusts, _cacheRestrict,
+            addTag: source.bookmarkTag);
+      }
       String? glanceKey = source.glanceKey;
       refreshing = false;
       if (glanceKey != null && glanceKey.isNotEmpty) {
@@ -170,7 +248,123 @@ abstract class _LightingStoreBase with Store {
     if (success && source.sortByBookmarks) {
       await _fetchRemainingPagesForSort();
     }
+    if (success && _cacheMode) {
+      await _finalizeCacheSyncIfComplete();
+    }
     return success;
+  }
+
+  // PixEz Sort (v3): after a network pass, if it reached the end of
+  // the untagged bookmark list, the cache is authoritative: prune
+  // entries that were un-bookmarked elsewhere, refresh bookmark-tag
+  // membership, and swap the display to the (possibly work-tag
+  // filtered) cache view. A tag-scoped or incomplete pass never
+  // prunes.
+  Future<void> _finalizeCacheSyncIfComplete() async {
+    if (source.bookmarkTag != null) return;
+    if (nextUrl != null && nextUrl!.isNotEmpty) return;
+    try {
+      final cache = BookmarkCache.forUser(source.bookmarkUserId!);
+      await cache.load();
+      cache.pruneUnseen(_cacheRestrict, _cacheSeen);
+      cache.lastFullSyncAt = DateTime.now().millisecondsSinceEpoch;
+      await _syncBookmarkTags(cache);
+      await cache.saveNow();
+      _fillFromCache(cache);
+    } catch (e) {
+      // Cache maintenance must never break the list.
+    }
+  }
+
+  // PixEz Sort (v3): background sync behind the cached view. Light
+  // syncs page from the front and stop after 2 consecutive pages
+  // with no new ids; a full pass (first run, weekly, or manual
+  // request) goes to the end, prunes, and refreshes tag membership.
+  Future<void> _syncBookmarkCacheInBackground() async {
+    if (_cacheSyncRunning) return;
+    _cacheSyncRunning = true;
+    try {
+      final userId = source.bookmarkUserId!;
+      final restrict = _cacheRestrict;
+      final cache = BookmarkCache.forUser(userId);
+      await cache.load();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final full = BookmarkCache.consumeFullSyncRequest(userId) ||
+          cache.lastFullSyncAt == 0 ||
+          now - cache.lastFullSyncAt > 7 * 24 * 3600 * 1000;
+      final seen = <int>{};
+      var pages = 0;
+      var noNewStreak = 0;
+      var reachedEnd = false;
+      Response res =
+          await apiClient.getBookmarksIllust(userId, restrict, null);
+      while (true) {
+        final recommend = Recommend.fromJson(res.data);
+        final items = recommend.illusts;
+        final fresh =
+            items.where((e) => !cache.containsId(e.id, restrict)).length;
+        cache.upsertAll(items, restrict);
+        seen.addAll(items.map((e) => e.id));
+        pages++;
+        final next = recommend.nextUrl;
+        if (next == null || next.isEmpty) {
+          reachedEnd = true;
+          break;
+        }
+        if (!full) {
+          if (fresh == 0) {
+            noNewStreak++;
+            if (noNewStreak >= 2) break;
+          } else {
+            noNewStreak = 0;
+          }
+          if (pages >= 50) break;
+        } else if (pages >= 1000) {
+          break;
+        }
+        res = await apiClient.getNext(next);
+      }
+      if (full && reachedEnd) {
+        cache.pruneUnseen(restrict, seen);
+        cache.lastFullSyncAt = DateTime.now().millisecondsSinceEpoch;
+        await _syncBookmarkTags(cache);
+      }
+      await cache.saveNow();
+      if (_cacheMode) _fillFromCache(cache);
+    } catch (e) {
+      // Sync is best-effort; the cached view stays usable.
+    } finally {
+      _cacheSyncRunning = false;
+    }
+  }
+
+  // PixEz Sort (v3): bookmark-tag membership is collected by
+  // fetching each tag's list once (the plain list response does not
+  // carry the user's bookmark tags). Tag list pagination of the
+  // tag-names endpoint itself is ignored for now.
+  Future<void> _syncBookmarkTags(BookmarkCache cache) async {
+    final userId = source.bookmarkUserId!;
+    final restrict = _cacheRestrict;
+    try {
+      final resp = await apiClient.getUserBookmarkTagsIllust(userId,
+          restrict: restrict);
+      for (final tag in resp.bookmarkTags) {
+        var pages = 0;
+        Response res =
+            await apiClient.getBookmarksIllust(userId, restrict, tag.name);
+        while (true) {
+          final recommend = Recommend.fromJson(res.data);
+          cache.upsertAll(recommend.illusts, restrict,
+              addTag: tag.name);
+          pages++;
+          final next = recommend.nextUrl;
+          if (next == null || next.isEmpty || pages >= 200) break;
+          res = await apiClient.getNext(next);
+        }
+      }
+    } catch (e) {
+      // Tag membership is best-effort.
+    }
   }
 
   // PixEz Sort (v2): when bookmark-count sort is ON, keep fetching
@@ -247,6 +441,13 @@ abstract class _LightingStoreBase with Store {
         }
         iStores.addAll(map);
         _sortIStoresByBookmarks();
+        // PixEz Sort (v3): record this page in the bookmark cache.
+        if (_cacheMode) {
+          final cache = BookmarkCache.forUser(source.bookmarkUserId!);
+          _cacheSeen.addAll(recommend.illusts.map((e) => e.id));
+          cache.upsertAll(recommend.illusts, _cacheRestrict,
+              addTag: source.bookmarkTag);
+        }
         easyRefreshController?.finishLoad(IndicatorResult.success);
       } else {
         easyRefreshController?.finishLoad(IndicatorResult.noMore);
