@@ -10,14 +10,11 @@ name: Build APK (PixEz Sort)
 # committed upstream, so skipping build_runner fails the compile
 # with "No such file or directory" for *.g.dart files.
 #
-# Signing choice: this workflow uses NO secrets and NO keystore.
-# The release build falls back to Android's debug signing key
-# (implemented in android/app/build.gradle.kts when
-# android/key.properties does not exist). A debug-signed release
-# APK is fully installable by sideloading on a Galaxy phone; it
-# just cannot be published to Google Play and cannot update an
-# install signed with a different key. That is fine for personal
-# use.
+# Signing choice: a fixed keystore (pixezsort.keystore.b64 in the
+# repo root, password in repository secrets) signs every release
+# build identically, so new APKs install as updates over old ones.
+# If the keystore or secrets are missing, build.gradle.kts falls
+# back to debug signing, which cannot update a fixed-key install.
 
 on:
   workflow_dispatch:
@@ -79,11 +76,15 @@ jobs:
         # key and Android refused updates ("package conflicts with an
         # existing package"). The keystore itself is never committed.
         env:
-          KEYSTORE_B64: ${{ secrets.PIXEZ_KEYSTORE_B64 }}
           STORE_PW: ${{ secrets.PIXEZ_STORE_PASSWORD }}
           KEY_PW: ${{ secrets.PIXEZ_KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > android/app/pixezsort.keystore
+          # The keystore travels as a base64 file committed to the
+          # repo (pixezsort.keystore.b64): pasting the 3.5 KB string
+          # into a secret via the web UI corrupted it twice (runs #7
+          # and #8), while file uploads are byte-exact. The file is
+          # useless without the password, which stays in secrets.
+          base64 -d pixezsort.keystore.b64 > android/app/pixezsort.keystore
           printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=pixezsort\nstoreFile=pixezsort.keystore\n' "$STORE_PW" "$KEY_PW" > android/key.properties
           # Fail fast (seconds, not after a 12-min build) if the
           # keystore cannot be read by Java's keytool.
