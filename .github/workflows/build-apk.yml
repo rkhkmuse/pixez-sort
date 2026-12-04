@@ -1,5 +1,24 @@
 name: Build APK (PixEz Sort)
 
+# Builds the PixEz Sort Android APK in the cloud so no local
+# Flutter/Android toolchain is needed.
+#
+# The step order mirrors upstream PixEz's own build workflows
+# (build_windows.yml / build_linux.yml): pub get, then code
+# generation with build_runner — first for the rhttp plugin, then
+# for the app itself — then the build. The .g.dart files are NOT
+# committed upstream, so skipping build_runner fails the compile
+# with "No such file or directory" for *.g.dart files.
+#
+# Signing choice: this workflow uses NO secrets and NO keystore.
+# The release build falls back to Android's debug signing key
+# (implemented in android/app/build.gradle.kts when
+# android/key.properties does not exist). A debug-signed release
+# APK is fully installable by sideloading on a Galaxy phone; it
+# just cannot be published to Google Play and cannot update an
+# install signed with a different key. That is fine for personal
+# use.
+
 on:
   workflow_dispatch:
   push:
@@ -14,28 +33,54 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Free disk space
+        # GitHub-hosted runners have little free disk; the Flutter +
+        # Gradle + NDK workload filled it during run #4 ("No space
+        # left on device" in Jetifier). Drop large preinstalled
+        # toolchains this build never uses.
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          sudo rm -rf /usr/local/lib/android/sdk/system-images
+          df -h
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
+          # Pinned to the version upstream PixEz uses (see mise.toml).
           flutter-version: '3.47.9'
           channel: stable
           cache: true
+
       - name: Set up Rust toolchain
+        # The rhttp plugin is Rust-based; upstream sets this up too.
         uses: actions-rust-lang/setup-rust-toolchain@v1
+
       - name: Install dependencies
         run: flutter pub get
+
       - name: Generate code (rhttp plugin)
         working-directory: plugins/rhttp/rhttp
         run: dart run build_runner build --delete-conflicting-outputs
+
       - name: Generate code (PixEz)
         run: dart run build_runner build --delete-conflicting-outputs
+
       - name: Build release APK
-        run: flutter build apk --release --no-pub
+        # Release build; signed with the debug key via the fallback in
+        # build.gradle.kts (see the signing note at the top).
+        # android-arm64 only: the Galaxy target device is arm64, and a
+        # single-ABI build avoids transforming the x86_64 engine jar
+        # (the exact file that hit "No space left on device") and
+        # roughly halves the APK size and build disk usage.
+        run: flutter build apk --release --no-pub --target-platform android-arm64
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -43,8 +88,15 @@ jobs:
           path: build/app/outputs/flutter-apk/*.apk
           retention-days: 3
           if-no-files-found: error
+
       - name: Publish APK to GitHub Release
+        # Release assets on a public repo can be downloaded without
+        # signing in, unlike Actions artifacts — this is how the APK
+        # reaches the phone. Uses the workflow's built-in token only.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1 build/app/outputs/flutter-apk/app-release.apk --title "PixEz Sort v1" --notes "ブックマーク数順ソート付き PixEz (v1). APK for sideloading." || gh release upload v1 build/app/outputs/flutter-apk/app-release.apk --clobber
+          gh release create v1 build/app/outputs/flutter-apk/app-release.apk \
+            --title "PixEz Sort v1" \
+            --notes "ブックマーク数順ソート付き PixEz (v1). APK for sideloading." \
+          || gh release upload v1 build/app/outputs/flutter-apk/app-release.apk --clobber
