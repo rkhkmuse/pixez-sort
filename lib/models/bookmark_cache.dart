@@ -1,0 +1,221 @@
+/*
+ * PixEz Sort (v3): local bookmark cache.
+ *
+ * One JSON file per Pixiv account (bookmark_cache_<userId>.json in
+ * the app documents directory). Entries are kept sorted by
+ * totalBookmarks descending at all times, so any filtered view is a
+ * single top-down scan of [entries] in rank order.
+ *
+ * Each entry stores the full illust JSON (so display can rebuild
+ * real Illusts objects), the restrict (public/private) it was
+ * fetched under, and the user's own bookmark tags for the work
+ * (myTags). The work's public tags ride inside the illust JSON.
+ *
+ * Design: DESIGN_V3.md in the repository root of the v3 work copy.
+ */
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+import 'package:pixez/models/illust.dart';
+
+class CachedBookmark {
+  Illusts illust;
+  String restrict; // 'public' or 'private'
+  List<String> myTags;
+  int updatedAt; // epoch ms of last refresh of this entry
+
+  CachedBookmark({
+    required this.illust,
+    required this.restrict,
+    List<String>? myTags,
+    this.updatedAt = 0,
+  }) : myTags = myTags ?? <String>[];
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'illust': illust.toJson(),
+        'restrict': restrict,
+        'myTags': myTags,
+        'updatedAt': updatedAt,
+      };
+
+  factory CachedBookmark.fromJson(Map<String, dynamic> json) =>
+      CachedBookmark(
+        illust:
+            Illusts.fromJson(json['illust'] as Map<String, dynamic>),
+        restrict: json['restrict'] as String? ?? 'public',
+        myTags: (json['myTags'] as List<dynamic>?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            <String>[],
+        updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class BookmarkCache {
+  static final Map<int, BookmarkCache> _instances = <int, BookmarkCache>{};
+
+  static BookmarkCache forUser(int userId) =>
+      _instances.putIfAbsent(userId, () => BookmarkCache._(userId));
+
+  // Manual "full refresh" requests, set from the bookmark page.
+  static final Set<int> _fullSyncRequests = <int>{};
+
+  static void requestFullSync(int userId) =>
+      _fullSyncRequests.add(userId);
+
+  static bool consumeFullSyncRequest(int userId) =>
+      _fullSyncRequests.remove(userId);
+
+  final int userId;
+
+  /// Always sorted by totalBookmarks DESC, illust id ASC.
+  List<CachedBookmark> entries = <CachedBookmark>[];
+  bool loaded = false;
+  int lastFullSyncAt = 0; // epoch ms, 0 = never
+
+  BookmarkCache._(this.userId);
+
+  Future<File> _file() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/pixez_sort_bookmark_cache_$userId.json');
+  }
+
+  Future<void> load() async {
+    if (loaded) return;
+    loaded = true; // set early: a failed load leaves an empty cache
+    try {
+      final f = await _file();
+      if (await f.exists()) {
+        final data = jsonDecode(await f.readAsString())
+            as Map<String, dynamic>;
+        lastFullSyncAt =
+            (data['lastFullSyncAt'] as num?)?.toInt() ?? 0;
+        entries = (data['entries'] as List<dynamic>? ?? <dynamic>[])
+            .map((e) =>
+                CachedBookmark.fromJson(e as Map<String, dynamic>))
+            .toList();
+        _resort();
+      }
+    } catch (e) {
+      entries = <CachedBookmark>[];
+    }
+  }
+
+  Timer? _saveTimer;
+
+  void scheduleSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(seconds: 2), () {
+      saveNow();
+    });
+  }
+
+  Future<void> saveNow() async {
+    _saveTimer?.cancel();
+    try {
+      final f = await _file();
+      final data = jsonEncode(<String, dynamic>{
+        'lastFullSyncAt': lastFullSyncAt,
+        'entries': entries.map((e) => e.toJson()).toList(),
+      });
+      await f.writeAsString(data);
+    } catch (e) {
+      // Cache persistence must never break browsing.
+    }
+  }
+
+  void _resort() {
+    entries.sort((a, b) {
+      final byBookmarks =
+          b.illust.totalBookmarks.compareTo(a.illust.totalBookmarks);
+      if (byBookmarks != 0) return byBookmarks;
+      return a.illust.id.compareTo(b.illust.id);
+    });
+  }
+
+  bool containsId(int illustId, String restrict) => entries.any(
+      (e) => e.illust.id == illustId && e.restrict == restrict);
+
+  /// Insert or refresh items fetched under [restrict]. When
+  /// [addTag] is given (a tag-filtered fetch), every item is marked
+  /// with that bookmark tag. [myTags] replaces/merges explicit tags
+  /// (used by the in-app bookmark-add hook).
+  void upsertAll(
+    List<Illusts> items,
+    String restrict, {
+    String? addTag,
+    List<String>? myTags,
+  }) {
+    if (items.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final item in items) {
+      final idx = entries.indexWhere(
+          (e) => e.illust.id == item.id && e.restrict == restrict);
+      if (idx >= 0) {
+        final entry = entries[idx];
+        // Preserve known bookmark tags when the fresh payload has
+        // none to offer (list responses never carry them).
+        final keptTags = entry.myTags;
+        entry.illust = item;
+        entry.updatedAt = now;
+        entry.myTags = keptTags;
+        if (addTag != null && !entry.myTags.contains(addTag)) {
+          entry.myTags.add(addTag);
+        }
+        if (myTags != null) {
+          for (final t in myTags) {
+            if (!entry.myTags.contains(t)) entry.myTags.add(t);
+          }
+        }
+      } else {
+        entries.add(CachedBookmark(
+          illust: item,
+          restrict: restrict,
+          myTags: <String>[
+            if (addTag != null) addTag,
+            ...?myTags,
+          ],
+          updatedAt: now,
+        ));
+      }
+    }
+    _resort();
+    scheduleSave();
+  }
+
+  /// Remove a work entirely (both restricts). Used by the in-app
+  /// un-bookmark hook, so removals made inside this app are
+  /// reflected in the cache immediately.
+  Future<void> removeById(int illustId) async {
+    await load();
+    final before = entries.length;
+    entries.removeWhere((e) => e.illust.id == illustId);
+    if (entries.length != before) scheduleSave();
+  }
+
+  /// Delete entries of [restrict] that a completed full pass did
+  /// not see (they were un-bookmarked elsewhere).
+  void pruneUnseen(String restrict, Set<int> seenIds) {
+    entries.removeWhere(
+        (e) => e.restrict == restrict && !seenIds.contains(e.illust.id));
+  }
+
+  /// Filtered view in rank order. Null filters match everything.
+  List<Illusts> query({String? restrict, String? myTag, String? workTag}) {
+    return entries
+        .where((e) {
+          if (restrict != null && e.restrict != restrict) return false;
+          if (myTag != null && !e.myTags.contains(myTag)) return false;
+          if (workTag != null &&
+              !e.illust.tags.any((t) => t.name == workTag)) {
+            return false;
+          }
+          return true;
+        })
+        .map((e) => e.illust)
+        .toList();
+  }
+}
