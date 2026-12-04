@@ -85,6 +85,9 @@ jobs:
         run: |
           echo "$KEYSTORE_B64" | base64 -d > android/app/pixezsort.keystore
           printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=pixezsort\nstoreFile=pixezsort.keystore\n' "$STORE_PW" "$KEY_PW" > android/key.properties
+          # Fail fast (seconds, not after a 12-min build) if the
+          # keystore cannot be read by Java's keytool.
+          keytool -list -keystore android/app/pixezsort.keystore -storepass "$STORE_PW" -alias pixezsort
 
       - name: Build release APK
         # Release build; signed with the debug key via the fallback in
