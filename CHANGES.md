@@ -249,3 +249,22 @@ Fix in `.github/workflows/build-apk.yml`:
   could not guarantee the true #1. Fetching the whole set takes
   minutes; the list displays progressively and re-sorts as pages
   arrive.
+
+# PixEz Sort — v3 (in progress, work copy only — NOT pushed)
+
+Bookmark cache, per DESIGN_V3.md (single JSON per account):
+- NEW lib/models/bookmark_cache.dart: entries hold the full illust
+  JSON + restrict + the user's bookmark tags, kept sorted by
+  totalBookmarks DESC; filter scans by restrict / myTag / workTag.
+- lighting_store.dart: LightSource gains useBookmarkCache +
+  bookmarkUserId/Restrict/Tag/WorkTag (plain fields, no codegen).
+  Cache-first display in fetch(), upserts on every fetched page,
+  prune + tag passes after a complete untagged pass, background
+  sync (light: early stop; full: weekly / manual / first run).
+- bookmark_page.dart (BookmarkPage only; BookMarkNestedPage not
+  wired yet): opts its source into the cache for the owner's own
+  page, adds a 作品タグで絞る chip (input dialog) and a manual
+  full-refresh button, both visible while the sort toggle is ON.
+- illust_store.dart star(): in-app bookmark add upserts into the
+  cache with the chosen tags; in-app un-bookmark removes the
+  entry immediately.
