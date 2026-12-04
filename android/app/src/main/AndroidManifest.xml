@@ -29,7 +29,7 @@
         android:name=".PixEz"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="PixEz"
+        android:label="PixEz Sort"
         android:requestLegacyExternalStorage="true">
         <meta-data
             android:name="com.perol.pixez.platform.IS_GOOGLEPLAY"
@@ -125,7 +125,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <data android:scheme="pixez" />
+                <!-- PixEz Sort: renamed from "pixez" so link taps cannot
+                     collide with a stock PixEz install. -->
+                <data android:scheme="pixezsort" />
                 <data android:scheme="pixiv" />
                 <data android:host="script" />
                 <data android:host="pixiv.net" />

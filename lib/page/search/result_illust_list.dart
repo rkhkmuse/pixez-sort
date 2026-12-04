@@ -105,6 +105,10 @@ class _ResultIllustListState extends State<ResultIllustList> {
   List<int> _bookmarkNumList = [];
   bool recordRememberCurrentSelection = false;
   bool inited = false;
+  // PixEz Sort (v1): client-side 「ブックマーク数順」 toggle. When on,
+  // the loaded search results are re-ordered by totalBookmarks via
+  // LightSource.sortByBookmarks (independent of the server-side sort).
+  bool sortByBookmarks = false;
 
   @override
   void initState() {
@@ -347,6 +351,8 @@ class _ResultIllustListState extends State<ResultIllustList> {
               end_date: _dateTimeRange?.end,
               bookmark_num: _bookmarkNumList,
               search_ai_type: searchAIType));
+    // PixEz Sort (v1): carry the client-side sort toggle on the source.
+    futureGet.sortByBookmarks = sortByBookmarks;
   }
 
   void _buildShowBottomSheet(BuildContext context) {
@@ -355,6 +361,7 @@ class _ResultIllustListState extends State<ResultIllustList> {
         selectSort: selectSort,
         searchTarget: searchTarget,
         ugoiraFilter: ugoiraFilter,
+        sortByBookmarks: sortByBookmarks,
         onPremium: () {
           setState(() {
             futureGet = ApiForceSource(
@@ -372,12 +379,14 @@ class _ResultIllustListState extends State<ResultIllustList> {
             required int searchAIType,
             required String searchTarget,
             required String selectSort,
-            required UgoiraFilter ugoiraFilter}) {
+            required UgoiraFilter ugoiraFilter,
+            required bool sortByBookmarks}) {
           setState(() {
             this.searchAIType = searchAIType;
             this.searchTarget = searchTarget;
             this.selectSort = selectSort;
             this.ugoiraFilter = ugoiraFilter;
+            this.sortByBookmarks = sortByBookmarks;
             this.recordRememberCurrentSelection =
                 recordRememberCurrentSelection;
           });
@@ -487,6 +496,8 @@ class ResultIllustSortWidget extends StatefulWidget {
   final String selectSort;
   final String searchTarget;
   final UgoiraFilter ugoiraFilter;
+  // PixEz Sort (v1): client-side bookmark-count sort toggle.
+  final bool sortByBookmarks;
   final Function onPremium;
   final Function onApply;
   final Function(
@@ -494,13 +505,15 @@ class ResultIllustSortWidget extends StatefulWidget {
       required String selectSort,
       required int searchAIType,
       required UgoiraFilter ugoiraFilter,
-      required bool recordRememberCurrentSelection}) onSateChange;
+      required bool recordRememberCurrentSelection,
+      required bool sortByBookmarks}) onSateChange;
   const ResultIllustSortWidget(
       {super.key,
       required this.searchAIType,
       required this.selectSort,
       required this.searchTarget,
       required this.ugoiraFilter,
+      required this.sortByBookmarks,
       required this.onPremium,
       required this.onApply,
       required this.onSateChange});
@@ -514,6 +527,7 @@ class _ResultIllustSortWidgetState extends State<ResultIllustSortWidget> {
   late String selectSort = widget.selectSort;
   late String searchTarget = widget.searchTarget;
   late UgoiraFilter ugoiraFilter = widget.ugoiraFilter;
+  late bool sortByBookmarks = widget.sortByBookmarks;
   final sort = [
     "date_desc",
     "date_asc",
@@ -587,6 +601,7 @@ class _ResultIllustSortWidgetState extends State<ResultIllustSortWidget> {
                               selectSort: selectSort,
                               searchAIType: searchAIType,
                               ugoiraFilter: ugoiraFilter,
+                              sortByBookmarks: sortByBookmarks,
                               recordRememberCurrentSelection:
                                   recordRememberCurrentSelection);
                           widget.onApply();
@@ -661,6 +676,17 @@ class _ResultIllustSortWidgetState extends State<ResultIllustSortWidget> {
                     });
                   },
                   title: Text(I18n.of(context).ai_generated),
+                ),
+                // PixEz Sort (v1): sort the loaded results by bookmark
+                // count on the client, regardless of the server sort.
+                SwitchListTile(
+                  value: sortByBookmarks,
+                  onChanged: (v) {
+                    setState(() {
+                      sortByBookmarks = v;
+                    });
+                  },
+                  title: Text('ブックマーク数順'),
                 ),
                 SwitchListTile(
                   value: recordRememberCurrentSelection,

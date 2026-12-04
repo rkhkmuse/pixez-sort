@@ -38,12 +38,26 @@ class _NewIllustPageState extends State<NewIllustPage> {
   late StreamSubscription<String> subscription;
   late ScrollController _scrollController;
 
+  // PixEz Sort (v1): 「ブックマーク数順」 toggle state for this page,
+  // plus the currently selected restrict (all/public/private).
+  bool sortByBookmarks = false;
+  late String _restrict;
+
+  // Builds the follow-feed source, carrying the current sort toggle.
+  // Recreating the source is what makes LightingList refetch (and,
+  // with the flag on, present the loaded items in bookmark order).
+  ApiForceSource _makeSource(String restrict) {
+    return ApiForceSource(
+        futureGet: (e) => apiClient.getFollowIllusts(restrict, force: e),
+        glanceKey: "follow_illust")
+      ..sortByBookmarks = sortByBookmarks;
+  }
+
   @override
   void initState() {
     _scrollController = ScrollController();
-    futureGet = ApiForceSource(
-        futureGet: (e) => apiClient.getFollowIllusts(widget.restrict, force: e),
-        glanceKey: "follow_illust");
+    _restrict = widget.restrict;
+    futureGet = _makeSource(widget.restrict);
     super.initState();
     subscription = topStore.topStream.listen((event) {
       if (event == "301") {
@@ -74,34 +88,37 @@ class _NewIllustPageState extends State<NewIllustPage> {
         Align(
           alignment: Alignment.topCenter,
           child: Container(
-            child: SortGroup(
-              onChange: (index) {
-                if (index == 0)
-                  setState(() {
-                    futureGet = ApiForceSource(
-                        futureGet: (e) =>
-                            apiClient.getFollowIllusts('all', force: e),
-                        glanceKey: "follow_illust");
-                  });
-                if (index == 1)
-                  setState(() {
-                    futureGet = ApiForceSource(
-                        futureGet: (e) =>
-                            apiClient.getFollowIllusts('public', force: e),
-                        glanceKey: "follow_illust");
-                  });
-                if (index == 2)
-                  setState(() {
-                    futureGet = ApiForceSource(
-                        futureGet: (e) =>
-                            apiClient.getFollowIllusts('private', force: e),
-                        glanceKey: "follow_illust");
-                  });
-              },
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                I18n.of(context).all,
-                I18n.of(context).public,
-                I18n.of(context).private
+                SortGroup(
+                  onChange: (index) {
+                    const restricts = ['all', 'public', 'private'];
+                    setState(() {
+                      _restrict = restricts[index];
+                      futureGet = _makeSource(_restrict);
+                    });
+                  },
+                  children: [
+                    I18n.of(context).all,
+                    I18n.of(context).public,
+                    I18n.of(context).private
+                  ],
+                ),
+                // PixEz Sort (v1): bookmark-count sort toggle.
+                Padding(
+                  padding: const EdgeInsets.only(left: 8.0),
+                  child: FilterChip(
+                    label: Text('ブックマーク数順'),
+                    selected: sortByBookmarks,
+                    onSelected: (value) {
+                      setState(() {
+                        sortByBookmarks = value;
+                        futureGet = _makeSource(_restrict);
+                      });
+                    },
+                  ),
+                ),
               ],
             ),
           ),

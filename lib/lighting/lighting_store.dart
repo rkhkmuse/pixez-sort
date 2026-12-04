@@ -34,6 +34,13 @@ typedef Future<Response> FutureRefreshGet(bool force);
 
 abstract class LightSource {
   String? glanceKey;
+
+  // PixEz Sort (v1): opt-in, defaults to OFF. When true, LightingStore
+  // keeps the already-loaded items sorted by totalBookmarks descending.
+  // Plain field on purpose: no @observable/@action members are added
+  // anywhere for this feature, so lighting_store.g.dart does NOT need
+  // MobX build_runner regeneration.
+  bool sortByBookmarks = false;
 }
 
 class ApiSource extends LightSource {
@@ -133,6 +140,7 @@ abstract class _LightingStoreBase with Store {
       nextUrl = recommend.nextUrl;
       iStores.clear();
       iStores.addAll(recommend.illusts.map((e) => IllustStore(e.id, e)));
+      _sortIStoresByBookmarks();
       String? glanceKey = source.glanceKey;
       refreshing = false;
       if (glanceKey != null && glanceKey.isNotEmpty) {
@@ -164,6 +172,26 @@ abstract class _LightingStoreBase with Store {
     await fetch();
   }
 
+  // PixEz Sort (v1): re-orders the items loaded so far by bookmark
+  // count (totalBookmarks descending, illust id ascending as a stable
+  // tie-break), but only when the current source opted in via
+  // LightSource.sortByBookmarks. Called at the end of fetch() and
+  // fetchNext(), which are both @action methods, so the ObservableList
+  // mutation stays inside an action. No-op for every other list.
+  void _sortIStoresByBookmarks() {
+    if (!source.sortByBookmarks) return;
+    final sorted = iStores.toList()
+      ..sort((a, b) {
+        final byBookmarks = (b.illusts?.totalBookmarks ?? 0)
+            .compareTo(a.illusts?.totalBookmarks ?? 0);
+        if (byBookmarks != 0) return byBookmarks;
+        return a.id.compareTo(b.id);
+      });
+    iStores
+      ..clear()
+      ..addAll(sorted);
+  }
+
   @action
   Future<bool> fetchNext() async {
     if (_lock) return false;
@@ -180,6 +208,7 @@ abstract class _LightingStoreBase with Store {
           map = map.where((element) => !iterable.contains(element.id));
         }
         iStores.addAll(map);
+        _sortIStoresByBookmarks();
         easyRefreshController?.finishLoad(IndicatorResult.success);
       } else {
         easyRefreshController?.finishLoad(IndicatorResult.noMore);

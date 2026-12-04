@@ -56,13 +56,27 @@ class _BookmarkPageState extends State<BookmarkPage> {
   late StreamSubscription<String> subscription;
   String? currentTag;
 
+  // PixEz Sort (v1): 「ブックマーク数順」 toggle state for this page.
+  bool sortByBookmarks = false;
+
+  // Builds the bookmark source, carrying the current sort toggle.
+  // Recreating the source is what makes LightingList refetch (and,
+  // with the flag on, present the loaded items in bookmark order).
+  ApiForceSource _makeSource({String? restrictValue, String? tag}) {
+    return ApiForceSource(
+      futureGet: (e) => apiClient.getBookmarksIllust(
+        widget.id,
+        restrictValue ?? restrict,
+        tag ?? currentTag,
+      ),
+    )..sortByBookmarks = sortByBookmarks;
+  }
+
   @override
   void initState() {
     _scrollController = ScrollController();
     restrict = widget.restrict;
-    futureGet = ApiForceSource(
-      futureGet: (e) => apiClient.getBookmarksIllust(widget.id, restrict, null),
-    );
+    futureGet = _makeSource(tag: null);
     super.initState();
     subscription = topStore.topStream.listen((event) {
       if (event == "302") {
@@ -116,23 +130,13 @@ class _BookmarkPageState extends State<BookmarkPage> {
             onChange: (index) {
               if (index == 0)
                 setState(() {
-                  futureGet = ApiForceSource(
-                    futureGet: (bool e) => apiClient.getBookmarksIllust(
-                      widget.id,
-                      restrict = 'public',
-                      currentTag,
-                    ),
-                  );
+                  restrict = 'public';
+                  futureGet = _makeSource();
                 });
               if (index == 1)
                 setState(() {
-                  futureGet = ApiForceSource(
-                    futureGet: (bool e) => apiClient.getBookmarksIllust(
-                      widget.id,
-                      restrict = 'private',
-                      currentTag,
-                    ),
-                  );
+                  restrict = 'private';
+                  futureGet = _makeSource();
                 });
             },
           ),
@@ -150,13 +154,7 @@ class _BookmarkPageState extends State<BookmarkPage> {
                   String restrict = result['restrict'];
                   setState(() {
                     currentTag = tag;
-                    futureGet = ApiForceSource(
-                      futureGet: (bool e) => apiClient.getBookmarksIllust(
-                        widget.id,
-                        restrict,
-                        tag,
-                      ),
-                    );
+                    futureGet = _makeSource(restrictValue: restrict, tag: tag);
                   });
                 }
               },
@@ -179,6 +177,20 @@ class _BookmarkPageState extends State<BookmarkPage> {
                 elevation: 4.0,
                 padding: EdgeInsets.all(0.0),
               ),
+            ),
+          ),
+          // PixEz Sort (v1): bookmark-count sort toggle.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4.0),
+            child: FilterChip(
+              label: Text('ブックマーク数順'),
+              selected: sortByBookmarks,
+              onSelected: (value) {
+                setState(() {
+                  sortByBookmarks = value;
+                  futureGet = _makeSource();
+                });
+              },
             ),
           ),
         ],
@@ -209,6 +221,17 @@ class _BookMarkNestedPageState extends State<BookMarkNestedPage> {
   late LightingStore _store;
   String restrict = 'public';
   String? currentTag;
+
+  // PixEz Sort (v1): 「ブックマーク数順」 toggle state for this page.
+  bool sortByBookmarks = false;
+
+  // Applies the sort toggle to a replacement source, swaps it in and
+  // refetches (fetch sorts the loaded items when the flag is on).
+  void _setSource(ApiForceSource source) {
+    source.sortByBookmarks = sortByBookmarks;
+    _store.source = source;
+    _store.fetch();
+  }
 
   @override
   void initState() {
@@ -413,23 +436,25 @@ class _BookMarkNestedPageState extends State<BookMarkNestedPage> {
             children: [I18n.of(context).public, I18n.of(context).private],
             onChange: (index) {
               if (index == 0) {
-                _store.source = ApiForceSource(
-                  futureGet: (bool e) => apiClient.getBookmarksIllust(
-                    widget.id,
-                    restrict = 'public',
-                    currentTag,
+                _setSource(
+                  ApiForceSource(
+                    futureGet: (bool e) => apiClient.getBookmarksIllust(
+                      widget.id,
+                      restrict = 'public',
+                      currentTag,
+                    ),
                   ),
                 );
-                _store.fetch();
               } else if (index == 1) {
-                _store.source = ApiForceSource(
-                  futureGet: (bool e) => apiClient.getBookmarksIllust(
-                    widget.id,
-                    restrict = 'private',
-                    currentTag,
+                _setSource(
+                  ApiForceSource(
+                    futureGet: (bool e) => apiClient.getBookmarksIllust(
+                      widget.id,
+                      restrict = 'private',
+                      currentTag,
+                    ),
                   ),
                 );
-                _store.fetch();
               }
             },
           ),
@@ -445,14 +470,15 @@ class _BookMarkNestedPageState extends State<BookMarkNestedPage> {
                   String restrict = result['restrict'];
                   setState(() {
                     currentTag = tag;
-                    _store.source = ApiForceSource(
-                      futureGet: (bool e) => apiClient.getBookmarksIllust(
-                        widget.id,
-                        restrict,
-                        tag,
+                    _setSource(
+                      ApiForceSource(
+                        futureGet: (bool e) => apiClient.getBookmarksIllust(
+                          widget.id,
+                          restrict,
+                          tag,
+                        ),
                       ),
                     );
-                    _store.fetch();
                   });
                 }
               },
@@ -467,6 +493,28 @@ class _BookMarkNestedPageState extends State<BookMarkNestedPage> {
                 elevation: 4.0,
                 padding: EdgeInsets.all(0.0),
               ),
+            ),
+          ),
+          // PixEz Sort (v1): bookmark-count sort toggle.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4.0),
+            child: FilterChip(
+              label: Text('ブックマーク数順'),
+              selected: sortByBookmarks,
+              onSelected: (value) {
+                setState(() {
+                  sortByBookmarks = value;
+                });
+                _setSource(
+                  ApiForceSource(
+                    futureGet: (bool e) => apiClient.getBookmarksIllust(
+                      widget.id,
+                      restrict,
+                      currentTag,
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ],

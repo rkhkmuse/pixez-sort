@@ -1,0 +1,145 @@
+# PixEz Sort — v1 changes
+
+Working copy of Notsfsssf/pixez-flutter @ c97ab6c, prepared 2026-12-04.
+The investigation clone (`../pixez-investigation/pixez-flutter`) is untouched.
+Nothing has been pushed anywhere and nothing has been built yet.
+
+## Feature summary
+
+v1 = coexistence rename + opt-in "sort already-loaded items by bookmark
+count" for the three target lists (search results, own bookmarks,
+follow-new), plus a cloud build workflow. Sorting re-orders only items
+already fetched; it does not fetch extra pages (that is v2).
+
+Sort order: `totalBookmarks` **descending**, tie-break illust `id`
+**ascending** (stable, deterministic). There is no separate like-count
+field in the Pixiv API, so "bookmark order" is the sort key, as noted
+in the fork assessment.
+
+## Files changed
+
+### `android/app/build.gradle.kts`
+- `packageName` is now the constant `"jp.reita.pixezsort"` (was
+  `com.perol.play.pixez` / `com.perol.pixez`), so `applicationId`
+  becomes `jp.reita.pixezsort` and this build installs alongside the
+  official Pixiv app (`jp.pxv.android`) and stock PixEz. `namespace`
+  stays `com.perol.pixez` (namespace is not the install identity).
+- Signing fallback: when `android/key.properties` does **not** exist,
+  the release build type now uses the **debug signing config**. This
+  makes a secret-free CI release APK installable by sideloading. If a
+  real `key.properties` is added later, the original release signing
+  takes over automatically. (The debug build type's `.debug`
+  applicationId suffix does not apply to release builds.)
+
+### `android/app/src/main/AndroidManifest.xml`
+- `android:label` : `PixEz` → `PixEz Sort`.
+- Deep-link scheme `pixez` → `pixezsort` in the MainActivity VIEW
+  intent-filter, so link taps cannot collide with stock PixEz.
+  (The `http`/`https` and `pixiv` schemes were left as-is.)
+
+### `lib/lighting/lighting_store.dart`  ← the single shared insertion point
+- `LightSource` gains a plain field `bool sortByBookmarks = false;`
+  (opt-in, default OFF — every other list keeps its original order).
+- New private helper `_sortIStoresByBookmarks()`: no-ops unless the
+  current source opted in; otherwise sorts a copy of `iStores` by
+  `illusts.totalBookmarks` descending / `id` ascending and writes it
+  back into the `ObservableList`.
+- `fetch()` calls the helper after the initial `addAll`;
+  `fetchNext()` calls it after each appended page, so the whole
+  loaded set stays in bookmark order as more pages load.
+- **No MobX codegen needed**: no `@observable` / `@action` members were
+  added — the flag is a plain field on the (non-store) source classes,
+  the helper is a plain method, and it is only called from inside the
+  existing `@action` methods `fetch()` / `fetchNext()`, so
+  `lighting_store.g.dart` is unchanged and valid as-is.
+
+### `lib/page/user/bookmark/bookmark_page.dart` (own bookmarks)
+- `_BookmarkPageState`: added `sortByBookmarks` state and a
+  `_makeSource()` helper that builds the `ApiForceSource` with the
+  flag applied; init / public-private `SortGroup` / tag-picker paths
+  now all go through it (previously each built its own source, which
+  would have dropped the flag). Added a `FilterChip`
+  labelled 「ブックマーク数順」 next to the existing chips; toggling it
+  recreates the source, which makes `LightingList` refetch and show
+  the loaded items sorted.
+- `_BookMarkNestedPageState` (the bookmarks tab inside a user page):
+  same treatment — `sortByBookmarks` state, a `_setSource()` helper
+  that stamps the flag onto every replacement source before
+  `fetch()`, and the same 「ブックマーク数順」 `FilterChip`.
+
+### `lib/page/hello/new/illust/new_illust_page.dart` (follow-new)
+- Added `sortByBookmarks` state, `_restrict` tracking, and a
+  `_makeSource(restrict)` helper (keeps `glanceKey: "follow_illust"`).
+  The all/public/private `SortGroup` now rebuilds through the helper,
+  and a 「ブックマーク数順」 `FilterChip` sits next to it in the top
+  bar; toggling refetches with the flag on.
+- The unused `buildContainer()` bottom-sheet variant in this file was
+  left untouched (it is not wired into the UI).
+
+### `lib/page/search/result_illust_list.dart` (search results)
+- `_ResultIllustListState`: added `sortByBookmarks` state;
+  `_changeQueryParams()` now stamps it onto the created
+  `ApiForceSource` (`futureGet.sortByBookmarks = sortByBookmarks;`),
+  covering both the plain and the "N users入り" query variants.
+- `ResultIllustSortWidget` (the filter bottom sheet): new
+  `sortByBookmarks` field/constructor parameter, threaded through
+  `onSateChange` (new required named parameter — the widget has
+  exactly one call site, in this file), and a new `SwitchListTile`
+  labelled 「ブックマーク数順」 under the AI-generated switch. The
+  choice is applied when the sheet's Apply button runs
+  `_changeQueryParams()`, like the other sheet settings. It is
+  independent of the server-side sort (date/popular) — it re-orders
+  whatever the server returned, after loading.
+- The "Popular Preview" path (`onPremium`) intentionally does not
+  carry the flag; it is a different list mode.
+
+## Files added
+
+### `.github/workflows/build-apk.yml`
+- Triggers: `workflow_dispatch` and push to `main`.
+- `ubuntu-latest`, JDK 17 (temurin), Flutter pinned to **3.47.9**
+  (the version upstream pins in `mise.toml`) via
+  `subosito/flutter-action@v2`, then `flutter pub get` and
+  `flutter build apk --release`.
+- Signing: **no secrets, no keystore** — the APK is installable
+  because of the debug-signing fallback in `build.gradle.kts`
+  (documented in comments at the top of the workflow file too).
+- Uploads `build/app/outputs/flutter-apk/*.apk` (the project builds
+  ABI splits plus a universal APK) as artifact `pixez-sort-apk`,
+  retention **3 days**, `if-no-files-found: error`.
+
+### `CHANGES.md` (this file)
+
+## Risks / unverified points
+
+1. **Not built.** This VM has no Flutter/JDK/Android toolchain, so
+   nothing here has been compiled. Delimiter balance and a diff
+   against the pristine clone were checked; Dart type/analysis
+   errors can only surface in the first Actions run (or a local
+   `flutter analyze`). Most likely friction points: the untyped
+   `Function onChange` callbacks in the edited pages (index/dynamic
+   handling follows the original code's patterns).
+2. **MobX**: the design deliberately avoids codegen (see
+   lighting_store.dart above) and `lighting_store.g.dart` is
+   unmodified. If a future change adds `@observable`/`@action`
+   members to the store, `build_runner` must be run and the
+   generated file committed.
+3. **Signing**: a debug-signed release APK is installable but
+   (a) cannot be updated by a differently-signed build — switching
+   to a real keystore later means uninstall/reinstall (Pixiv login
+   state would be lost), and (b) Android may label it a debug-signed
+   app in some installer dialogs. Fine for personal sideloading.
+4. **Flutter 3.47.9 / SDK versions**: taken from upstream's
+   `mise.toml` and pubspec (Dart SDK ≥ 3.13, compileSdk 37,
+   NDK 28.2). The Actions runner must download the matching NDK via
+   the Flutter/Gradle tooling; first-run time and any version drift
+   are unverified.
+5. **UI fit**: the added `FilterChip`s sit in top bars designed for
+   a ~45px header (bookmark and follow pages). They may render
+   slightly taller than the original chips; cosmetic only, to be
+   confirmed on device.
+6. **Fluent (Windows) UI not touched**: the shared store change
+   applies there too, but no toggle was added to `lib/fluent/…`
+   (out of scope — the target device is the Galaxy phone).
+7. **GPL-3.0** (upstream licence) still applies to this modified
+   source.
