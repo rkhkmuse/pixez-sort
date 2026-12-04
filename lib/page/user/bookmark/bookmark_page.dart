@@ -28,6 +28,7 @@ import 'package:pixez/i18n.dart';
 import 'package:pixez/lighting/lighting_page.dart';
 import 'package:pixez/lighting/lighting_store.dart';
 import 'package:pixez/main.dart';
+import 'package:pixez/models/bookmark_cache.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/user/bookmark/tag/user_bookmark_tag_page.dart';
 import 'package:pixez/page/user/works/works_page.dart';
@@ -59,6 +60,10 @@ class _BookmarkPageState extends State<BookmarkPage> {
   // PixEz Sort (v1): 「ブックマーク数順」 toggle state for this page.
   bool sortByBookmarks = false;
 
+  // PixEz Sort (v3): client-side work-tag filter for the cached
+  // bookmark view (null = no filter).
+  String? workTagFilter;
+
   // Builds the bookmark source, carrying the current sort toggle.
   // Recreating the source is what makes LightingList refetch (and,
   // with the flag on, present the loaded items in bookmark order).
@@ -69,7 +74,16 @@ class _BookmarkPageState extends State<BookmarkPage> {
         restrictValue ?? restrict,
         tag ?? currentTag,
       ),
-    )..sortByBookmarks = sortByBookmarks;
+    )
+      ..sortByBookmarks = sortByBookmarks
+      // PixEz Sort (v3): opt this source into the bookmark cache.
+      // The cache only engages for the account owner's own page.
+      ..useBookmarkCache = accountStore.now != null &&
+          int.tryParse(accountStore.now!.userId) == widget.id
+      ..bookmarkUserId = widget.id
+      ..bookmarkRestrict = restrictValue ?? restrict
+      ..bookmarkTag = tag ?? currentTag
+      ..bookmarkWorkTag = workTagFilter;
   }
 
   @override
@@ -193,8 +207,80 @@ class _BookmarkPageState extends State<BookmarkPage> {
               },
             ),
           ),
+          // PixEz Sort (v3): work-tag filter over the cached view,
+          // and a manual full-refresh of the cache.
+          if (sortByBookmarks)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4.0),
+              child: FilterChip(
+                label: Text(workTagFilter == null
+                    ? '作品タグで絞る'
+                    : '作品タグ: $workTagFilter'),
+                selected: workTagFilter != null,
+                onSelected: (value) async {
+                  if (!value) {
+                    setState(() {
+                      workTagFilter = null;
+                      futureGet = _makeSource();
+                    });
+                    return;
+                  }
+                  final result = await showDialog<String>(
+                    context: context,
+                    builder: (_) => _WorkTagFilterDialog(),
+                  );
+                  if (result != null && result.isNotEmpty) {
+                    setState(() {
+                      workTagFilter = result;
+                      futureGet = _makeSource();
+                    });
+                  }
+                },
+              ),
+            ),
+          if (sortByBookmarks)
+            IconButton(
+              icon: Icon(Icons.refresh),
+              tooltip: 'キャッシュを全件更新',
+              onPressed: () {
+                BookmarkCache.requestFullSync(widget.id);
+                setState(() {
+                  futureGet = _makeSource();
+                });
+              },
+            ),
         ],
       ),
+    );
+  }
+}
+
+// PixEz Sort (v3): input dialog for the work-tag filter.
+class _WorkTagFilterDialog extends StatelessWidget {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('作品タグで絞る'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: InputDecoration(hintText: 'タグ名'),
+        onSubmitted: (value) =>
+            Navigator.pop(context, value.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('キャンセル'),
+        ),
+        TextButton(
+          onPressed: () =>
+              Navigator.pop(context, _controller.text.trim()),
+          child: Text('OK'),
+        ),
+      ],
     );
   }
 }
