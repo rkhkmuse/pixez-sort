@@ -56,11 +56,9 @@ if (keystorePropertiesFile.exists()) {
 
 val isGooglePlay = dartEnvironmentVariables["IS_GOOGLEPLAY"] as Boolean
 
-val packageName = if (isGooglePlay) {
-    "com.perol.play.pixez"
-} else {
-    "com.perol.pixez"
-}
+// PixEz Sort: use a distinct applicationId so this build can be installed
+// alongside both the official Pixiv app and stock PixEz.
+val packageName = "jp.reita.pixezsort"
 
 android {
     namespace = "com.perol.pixez"
@@ -121,6 +119,17 @@ android {
         if (keystorePropertiesFile.exists()) {
             getByName("release") {
                 signingConfig = signingConfigs.getByName("release")
+            }
+        } else {
+            // PixEz Sort: no keystore configured (e.g. CI without secrets).
+            // Sign the release build with the debug key so the resulting
+            // APK is still installable for personal sideloading. Note the
+            // debug build type's ".debug" applicationId suffix does NOT
+            // apply here; the release APK keeps applicationId
+            // jp.reita.pixezsort. If a real key.properties is added later,
+            // the release signing above takes over automatically.
+            getByName("release") {
+                signingConfig = signingConfigs.getByName("debug")
             }
         }
     }
