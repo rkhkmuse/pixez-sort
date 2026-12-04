@@ -241,3 +241,11 @@ Fix in `.github/workflows/build-apk.yml`:
   pixezsort.keystore.b64 (password in repository secrets), with a
   keytool readability check before the build. All builds from #10
   on share this signature, so APKs install as updates.
+
+# PixEz Sort — v2.3
+
+- Fetch cap raised again, 3000 -> 30000 items (1000 pages): the
+  user's bookmark collection is about 20000 items, so 3000 still
+  could not guarantee the true #1. Fetching the whole set takes
+  minutes; the list displays progressively and re-sorts as pages
+  arrive.
