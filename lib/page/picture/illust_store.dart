@@ -18,6 +18,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:mobx/mobx.dart';
+import 'package:pixez/models/bookmark_cache.dart';
 import 'package:pixez/models/error_message.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/illust.dart';
@@ -142,6 +143,20 @@ abstract class _IllustStoreBase with Store {
       try {
         await apiClient.postLikeIllust(
             illusts!.id, restrict, tags ?? _autoTagsWhenStar());
+        // PixEz Sort (v3): record the in-app bookmark in the cache
+        // (with the tags chosen here, when any).
+        try {
+          final uid = int.tryParse(accountStore.now?.userId ?? '');
+          if (uid != null) {
+            final cache = BookmarkCache.forUser(uid);
+            await cache.load();
+            cache.upsertAll(
+              [illusts!],
+              restrict,
+              myTags: tags ?? _autoTagsWhenStar(),
+            );
+          }
+        } catch (e) {}
         illusts!.isBookmarked = true;
         isBookmark = true;
         state = 2;
@@ -151,6 +166,14 @@ abstract class _IllustStoreBase with Store {
     } else {
       try {
         await apiClient.postUnLikeIllust(illusts!.id);
+        // PixEz Sort (v3): an in-app un-bookmark is removed from
+        // the cache immediately (required by the user, 2026-12-04).
+        try {
+          final uid = int.tryParse(accountStore.now?.userId ?? '');
+          if (uid != null) {
+            BookmarkCache.forUser(uid).removeById(illusts!.id);
+          }
+        } catch (e) {}
         illusts!.isBookmarked = false;
         isBookmark = false;
         state = 0;
