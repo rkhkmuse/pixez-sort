@@ -64,6 +64,21 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Cache Gradle
+        # Actions runners are disposable: without this, every run
+        # re-downloads the Gradle distribution and all Android
+        # dependencies from zero. The cache is restored at the
+        # start of a run and saved at the end, so each build hands
+        # its downloads to the next one (user request, 2026-12-06).
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Set up Rust toolchain
         # The rhttp plugin is Rust-based; upstream sets this up too.
         uses: actions-rust-lang/setup-rust-toolchain@v1
