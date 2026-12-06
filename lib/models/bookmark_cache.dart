@@ -76,6 +76,32 @@ class BookmarkCache {
   bool loaded = false;
   int lastFullSyncAt = 0; // epoch ms, 0 = never
 
+  // PixEz Sort (v3.5): when a full sync was last STARTED (epoch
+  // ms). A full pass over ~20k bookmarks takes many minutes and
+  // is often interrupted (app closed, rate limit); without this,
+  // an uncompleted pass restarts from page one on every open and
+  // hammers the API re-reading entries the cache already has.
+  int lastFullSyncAttemptAt = 0;
+
+  // PixEz Sort (v3.5): "restrict:tag" keys whose bookmark-tag
+  // membership collection has run to the end of that tag's list
+  // at least once. The cached tag view is only trustworthy for
+  // these tags: a half-collected membership would silently show
+  // an incomplete list as if it were the full sorted result.
+  Set<String> completedTagSyncs = <String>{};
+
+  static String _tagKey(String restrict, String tag) =>
+      '$restrict:$tag';
+
+  bool isTagSyncComplete(String restrict, String tag) =>
+      completedTagSyncs.contains(_tagKey(restrict, tag));
+
+  void markTagSyncComplete(String restrict, String tag) {
+    if (completedTagSyncs.add(_tagKey(restrict, tag))) {
+      scheduleSave();
+    }
+  }
+
   BookmarkCache._(this.userId);
 
   Future<File> _file() async {
@@ -99,6 +125,12 @@ class BookmarkCache {
             as Map<String, dynamic>;
         lastFullSyncAt =
             (data['lastFullSyncAt'] as num?)?.toInt() ?? 0;
+        lastFullSyncAttemptAt =
+            (data['lastFullSyncAttemptAt'] as num?)?.toInt() ?? 0;
+        completedTagSyncs = (data['completedTagSyncs'] as List<dynamic>? ??
+                <dynamic>[])
+            .map((e) => e.toString())
+            .toSet();
         entries = (data['entries'] as List<dynamic>? ?? <dynamic>[])
             .map((e) =>
                 CachedBookmark.fromJson(e as Map<String, dynamic>))
@@ -125,6 +157,8 @@ class BookmarkCache {
       final f = await _file();
       final data = jsonEncode(<String, dynamic>{
         'lastFullSyncAt': lastFullSyncAt,
+        'lastFullSyncAttemptAt': lastFullSyncAttemptAt,
+        'completedTagSyncs': completedTagSyncs.toList(),
         'entries': entries.map((e) => e.toJson()).toList(),
       });
       await f.writeAsString(data);
