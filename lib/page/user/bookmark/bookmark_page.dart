@@ -116,7 +116,7 @@ class _BookmarkPageState extends State<BookmarkPage> {
               source: futureGet,
               scrollController: _scrollController,
               isNested: widget.isNested,
-              header: Container(height: 45),
+              header: Container(height: 92),
             ),
             buildTopChip(context),
           ],
@@ -133,122 +133,148 @@ class _BookmarkPageState extends State<BookmarkPage> {
   }
 
   Widget buildTopChip(BuildContext context) {
+    // PixEz Sort (v3.1): two-row layout. The single row overflowed
+    // with long tag names (e.g. "Fate/GrandOrder"), pushing the
+    // sort toggle off the right edge of the screen; the tag label
+    // is now also width-capped with an ellipsis.
     return Align(
       alignment: Alignment.topCenter,
-      child: Row(
+      child: Column(
         mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          SortGroup(
-            children: [I18n.of(context).public, I18n.of(context).private],
-            onChange: (index) {
-              if (index == 0)
-                setState(() {
-                  restrict = 'public';
-                  futureGet = _makeSource();
-                });
-              if (index == 1)
-                setState(() {
-                  restrict = 'private';
-                  futureGet = _makeSource();
-                });
-            },
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8.0),
-            child: GestureDetector(
-              onTap: () async {
-                final result = await Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => UserBookmarkTagPage(currentTag: currentTag),
-                  ),
-                );
-                if (result != null) {
-                  String? tag = result['tag'];
-                  String restrict = result['restrict'];
-                  setState(() {
-                    currentTag = tag;
-                    futureGet = _makeSource(restrictValue: restrict, tag: tag);
-                  });
-                }
-              },
-              behavior: HitTestBehavior.opaque,
-              child: Chip(
-                label: Row(
-                  children: [
-                    Icon(Icons.tag, size: 18),
-                    if (currentTag != null)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 8.0),
-                        child: Text(
-                          currentTag!,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                  ],
-                ),
-                backgroundColor: Theme.of(context).cardColor,
-                elevation: 4.0,
-                padding: EdgeInsets.all(0.0),
-              ),
-            ),
-          ),
-          // PixEz Sort (v1): bookmark-count sort toggle.
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4.0),
-            child: FilterChip(
-              label: Text('ブックマーク数順'),
-              selected: sortByBookmarks,
-              onSelected: (value) {
-                setState(() {
-                  sortByBookmarks = value;
-                  futureGet = _makeSource();
-                });
-              },
-            ),
-          ),
-          // PixEz Sort (v3): work-tag filter over the cached view,
-          // and a manual full-refresh of the cache.
-          if (sortByBookmarks)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4.0),
-              child: FilterChip(
-                label: Text(workTagFilter == null
-                    ? '作品タグで絞る'
-                    : '作品タグ: $workTagFilter'),
-                selected: workTagFilter != null,
-                onSelected: (value) async {
-                  if (!value) {
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              SortGroup(
+                children: [I18n.of(context).public, I18n.of(context).private],
+                onChange: (index) {
+                  if (index == 0)
                     setState(() {
-                      workTagFilter = null;
+                      restrict = 'public';
                       futureGet = _makeSource();
                     });
-                    return;
-                  }
-                  final result = await showDialog<String>(
-                    context: context,
-                    builder: (_) => _WorkTagFilterDialog(),
-                  );
-                  if (result != null && result.isNotEmpty) {
+                  if (index == 1)
                     setState(() {
-                      workTagFilter = result;
+                      restrict = 'private';
                       futureGet = _makeSource();
                     });
-                  }
                 },
               ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                child: GestureDetector(
+                  onTap: () async {
+                    final result = await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            UserBookmarkTagPage(currentTag: currentTag),
+                      ),
+                    );
+                    if (result != null) {
+                      String? tag = result['tag'];
+                      String restrict = result['restrict'];
+                      setState(() {
+                        currentTag = tag;
+                        futureGet =
+                            _makeSource(restrictValue: restrict, tag: tag);
+                      });
+                    }
+                  },
+                  behavior: HitTestBehavior.opaque,
+                  child: Chip(
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.tag, size: 18),
+                        if (currentTag != null)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8.0),
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(maxWidth: 110),
+                              child: Text(
+                                currentTag!,
+                                style: Theme.of(context).textTheme.bodySmall,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    backgroundColor: Theme.of(context).cardColor,
+                    elevation: 4.0,
+                    padding: EdgeInsets.all(0.0),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 2.0),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                // PixEz Sort (v1): bookmark-count sort toggle.
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                  child: FilterChip(
+                    label: Text('ブックマーク数順'),
+                    selected: sortByBookmarks,
+                    onSelected: (value) {
+                      setState(() {
+                        sortByBookmarks = value;
+                        futureGet = _makeSource();
+                      });
+                    },
+                  ),
+                ),
+                // PixEz Sort (v3): work-tag filter over the cached
+                // view, and a manual full-refresh of the cache.
+                if (sortByBookmarks)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                    child: FilterChip(
+                      label: Text(workTagFilter == null
+                          ? '作品タグで絞る'
+                          : '作品タグ: $workTagFilter'),
+                      selected: workTagFilter != null,
+                      onSelected: (value) async {
+                        if (!value) {
+                          setState(() {
+                            workTagFilter = null;
+                            futureGet = _makeSource();
+                          });
+                          return;
+                        }
+                        final result = await showDialog<String>(
+                          context: context,
+                          builder: (_) => _WorkTagFilterDialog(),
+                        );
+                        if (result != null && result.isNotEmpty) {
+                          setState(() {
+                            workTagFilter = result;
+                            futureGet = _makeSource();
+                          });
+                        }
+                      },
+                    ),
+                  ),
+                if (sortByBookmarks)
+                  IconButton(
+                    icon: Icon(Icons.refresh),
+                    tooltip: 'キャッシュを全件更新',
+                    onPressed: () {
+                      BookmarkCache.requestFullSync(widget.id);
+                      setState(() {
+                        futureGet = _makeSource();
+                      });
+                    },
+                  ),
+              ],
             ),
-          if (sortByBookmarks)
-            IconButton(
-              icon: Icon(Icons.refresh),
-              tooltip: 'キャッシュを全件更新',
-              onPressed: () {
-                BookmarkCache.requestFullSync(widget.id);
-                setState(() {
-                  futureGet = _makeSource();
-                });
-              },
-            ),
+          ),
         ],
       ),
     );
@@ -391,6 +417,7 @@ class _BookMarkNestedPageState extends State<BookMarkNestedPage> {
                             Container(
                               child: Center(child: buildTopChip(context)),
                             ),
+                            height: 92,
                           ),
                           pinned: true,
                         ),
@@ -512,95 +539,120 @@ class _BookMarkNestedPageState extends State<BookMarkNestedPage> {
   }
 
   Widget buildTopChip(BuildContext context) {
+    // PixEz Sort (v3.1): two-row layout, same fix as BookmarkPage —
+    // a long tag name pushed the sort toggle off-screen, and the
+    // tag label is now width-capped with an ellipsis.
     return Align(
       alignment: Alignment.topCenter,
-      child: Row(
+      child: Column(
         mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          SortGroup(
-            children: [I18n.of(context).public, I18n.of(context).private],
-            onChange: (index) {
-              if (index == 0) {
-                _setSource(
-                  ApiForceSource(
-                    futureGet: (bool e) => apiClient.getBookmarksIllust(
-                      widget.id,
-                      restrict = 'public',
-                      currentTag,
-                    ),
-                  ),
-                );
-              } else if (index == 1) {
-                _setSource(
-                  ApiForceSource(
-                    futureGet: (bool e) => apiClient.getBookmarksIllust(
-                      widget.id,
-                      restrict = 'private',
-                      currentTag,
-                    ),
-                  ),
-                );
-              }
-            },
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8.0),
-            child: InkWell(
-              onTap: () async {
-                final result = await Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => UserBookmarkTagPage()),
-                );
-                if (result != null) {
-                  String? tag = result['tag'];
-                  String restrict = result['restrict'];
-                  setState(() {
-                    currentTag = tag;
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              SortGroup(
+                children: [I18n.of(context).public, I18n.of(context).private],
+                onChange: (index) {
+                  if (index == 0) {
                     _setSource(
                       ApiForceSource(
                         futureGet: (bool e) => apiClient.getBookmarksIllust(
                           widget.id,
-                          restrict,
-                          tag,
+                          restrict = 'public',
+                          currentTag,
                         ),
                       ),
                     );
-                  });
-                }
-              },
-              child: Chip(
-                label: Row(
-                  children: [
-                    Icon(Icons.sort),
-                    Text(currentTag ?? I18n.of(context).all),
-                  ],
-                ),
-                backgroundColor: Theme.of(context).cardColor,
-                elevation: 4.0,
-                padding: EdgeInsets.all(0.0),
+                  } else if (index == 1) {
+                    _setSource(
+                      ApiForceSource(
+                        futureGet: (bool e) => apiClient.getBookmarksIllust(
+                          widget.id,
+                          restrict = 'private',
+                          currentTag,
+                        ),
+                      ),
+                    );
+                  }
+                },
               ),
-            ),
-          ),
-          // PixEz Sort (v1): bookmark-count sort toggle.
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4.0),
-            child: FilterChip(
-              label: Text('ブックマーク数順'),
-              selected: sortByBookmarks,
-              onSelected: (value) {
-                setState(() {
-                  sortByBookmarks = value;
-                });
-                _setSource(
-                  ApiForceSource(
-                    futureGet: (bool e) => apiClient.getBookmarksIllust(
-                      widget.id,
-                      restrict,
-                      currentTag,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                child: InkWell(
+                  onTap: () async {
+                    final result = await Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => UserBookmarkTagPage()),
+                    );
+                    if (result != null) {
+                      String? tag = result['tag'];
+                      String restrict = result['restrict'];
+                      setState(() {
+                        currentTag = tag;
+                        _setSource(
+                          ApiForceSource(
+                            futureGet: (bool e) => apiClient.getBookmarksIllust(
+                              widget.id,
+                              restrict,
+                              tag,
+                            ),
+                          ),
+                        );
+                      });
+                    }
+                  },
+                  child: Chip(
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.sort),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: 110),
+                          child: Text(
+                            currentTag ?? I18n.of(context).all,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
+                    backgroundColor: Theme.of(context).cardColor,
+                    elevation: 4.0,
+                    padding: EdgeInsets.all(0.0),
                   ),
-                );
-              },
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 2.0),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                // PixEz Sort (v1): bookmark-count sort toggle.
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                  child: FilterChip(
+                    label: Text('ブックマーク数順'),
+                    selected: sortByBookmarks,
+                    onSelected: (value) {
+                      setState(() {
+                        sortByBookmarks = value;
+                      });
+                      _setSource(
+                        ApiForceSource(
+                          futureGet: (bool e) => apiClient.getBookmarksIllust(
+                            widget.id,
+                            restrict,
+                            currentTag,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
           ),
         ],
