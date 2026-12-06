@@ -250,6 +250,56 @@ Fix in `.github/workflows/build-apk.yml`:
   minutes; the list displays progressively and re-sorts as pages
   arrive.
 
+# PixEz Sort — v3.4 (prepared 2026-12-07, NOT pushed)
+
+Status: code is ready in the work copy, but the user asked to
+hold the build (2026-12-06 23:55) — first collect issues from
+v3.3 on-device testing, then ship fixes + this feature together.
+
+Issue list for v3.4:
+- [reported 2026-12-06 23:56, on v3.2] The work-tag filter
+  （作品タグで絞る） only matches illust.tags: typing プロセカ
+  does not surface works the user himself tagged プロセカ
+  (myTags). Fix: the filter matches BOTH tag kinds (work tags
+  and the user's own bookmark tags). — implemented in the work
+  copy 2026-12-06 (query() + suggestion counts cover both
+  kinds, counted once per entry per name).
+
+- Work-tag filter dialog now shows live tag suggestions from
+  the bookmark cache: as the user types, tags containing the
+  text are listed with the number of cached bookmarks carrying
+  them, most frequent first (top tags are shown before typing).
+  Tapping a suggestion applies it; OK still applies the raw
+  typed text as a partial-match filter. No network involved.
+
+- [requested 2026-12-07] Save filename format gains two tokens
+  so the official app's naming can be reproduced with the plain
+  format setting (user prefers the format setting over the JS
+  script page): {save_date} → yyyyMMdd and {save_time} → HHmmss
+  of the save moment, added in buildSaveFileName
+  (lib/store/save_store.dart). Setting the format to
+  "illust_{illust_id}_{save_date}_{save_time}" yields e.g.
+  illust_152910193_20261206_200518.png. Caveat (unchanged):
+  without {part}, multi-page works can collide — same as the
+  official format; PixEz batches pages within the same second.
+  — implemented in the work copy 2026-12-07.
+  Background: the JS route also exists but the script must be
+  `function eval(illust, index, mime) {...}` — an earlier
+  `main(...)`-style script given to the user silently fell back
+  to the format name (152870451_p0.jpg). The user typed the
+  corrected eval script himself and verified it on device
+  (example output illust_100000_20261207_010511_1.png), so the
+  tokens are now a fallback for the format setting rather than
+  the main route.
+
+- [requested 2026-12-07] The bookmark page header always shows
+  the cache readout: entry count and JSON file size
+  ("キャッシュ 20,123件 · 12.3 MB"), as a third compact row under
+  the chips; the reserved header height grows 92 → 112. Values
+  refresh on page open and after a manual full-refresh request.
+  — implemented in the work copy 2026-12-07
+  (lib/page/user/bookmark/bookmark_page.dart).
+
 # PixEz Sort — v3.3 (2026-12-06)
 
 - Header fix: the full-refresh and cache-export actions now live
