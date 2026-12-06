@@ -93,6 +93,34 @@ class BookmarkCache {
   static String _tagKey(String restrict, String tag) =>
       '$restrict:$tag';
 
+  // PixEz Sort (v3.6): resume checkpoint for an interrupted
+  // full sync. Passes read newest-first, so an interrupted pass
+  // used to restart at the front and re-read the same newest
+  // segment forever, never reaching the older tail (the user's
+  // cache sat at ~8,000 of ~20,000 entries). The stored cursor
+  // is Pixiv's next_url (it keys on bookmark id, so it stays
+  // valid while new bookmarks pile onto the front), plus the
+  // ids seen so far — pruning on completion must use the
+  // accumulated set, not just the final session's.
+  String? fullSyncNextUrl;
+  String? fullSyncRestrict;
+  Set<int> fullSyncSeenIds = <int>{};
+
+  // PixEz Sort (v3.6): live sync status, written by the
+  // lighting store's background sync and read by the bookmark
+  // page's readout, so the user can tell "still working" from
+  // "stopped" while leaving the page open. Plain fields — the
+  // page re-reads them on a timer; nothing here is persisted.
+  bool syncRunning = false;
+  String syncPhase = ''; // '' idle, 'sync' pages, 'tags' tag passes
+  int syncPages = 0;
+  int syncAdded = 0;
+  int syncTagIndex = 0;
+  int syncTagTotal = 0;
+  String? syncStoppedReason; // null when the last run ended cleanly
+  int lastSyncFinishedAt = 0; // epoch ms
+  bool lastSyncCompleted = false;
+
   bool isTagSyncComplete(String restrict, String tag) =>
       completedTagSyncs.contains(_tagKey(restrict, tag));
 
@@ -131,6 +159,12 @@ class BookmarkCache {
                 <dynamic>[])
             .map((e) => e.toString())
             .toSet();
+        fullSyncNextUrl = data['fullSyncNextUrl'] as String?;
+        fullSyncRestrict = data['fullSyncRestrict'] as String?;
+        fullSyncSeenIds = (data['fullSyncSeenIds'] as List<dynamic>? ??
+                <dynamic>[])
+            .map((e) => (e as num).toInt())
+            .toSet();
         entries = (data['entries'] as List<dynamic>? ?? <dynamic>[])
             .map((e) =>
                 CachedBookmark.fromJson(e as Map<String, dynamic>))
@@ -159,6 +193,9 @@ class BookmarkCache {
         'lastFullSyncAt': lastFullSyncAt,
         'lastFullSyncAttemptAt': lastFullSyncAttemptAt,
         'completedTagSyncs': completedTagSyncs.toList(),
+        'fullSyncNextUrl': fullSyncNextUrl,
+        'fullSyncRestrict': fullSyncRestrict,
+        'fullSyncSeenIds': fullSyncSeenIds.toList(),
         'entries': entries.map((e) => e.toJson()).toList(),
       });
       await f.writeAsString(data);
