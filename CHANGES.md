@@ -250,6 +250,20 @@ Fix in `.github/workflows/build-apk.yml`:
   minutes; the list displays progressively and re-sorts as pages
   arrive.
 
+# PixEz Sort — v3.1 fixes (2026-12-06, from on-device testing)
+
+- bookmark_page.dart: the bookmark header chips are now a two-row
+  layout (both BookmarkPage and BookMarkNestedPage), and the tag
+  label is width-capped (110px, ellipsis). A long tag name such as
+  "Fate/GrandOrder" previously pushed the 「ブックマーク数順」
+  toggle off the right edge of the screen, leaving only a sliver
+  of it visible and untappable. Header heights adjusted 45 -> 92.
+- lighting_store.dart: page fetches are now paced — 1.5s between
+  pages in the background cache sync and the bookmark-tag passes,
+  1s between extra pages in the foreground whole-list fetch. The
+  unpaced bursts tripped Pixiv's rate limit ("しばらくお待ちくだ
+  さい") during the first full sync.
+
 # PixEz Sort — v3 (in progress, work copy only — NOT pushed)
 
 Bookmark cache, per DESIGN_V3.md (single JSON per account):
