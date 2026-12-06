@@ -154,3 +154,21 @@ jobs:
             --title "PixEz Sort v1" \
             --notes "ブックマーク数順ソート付き PixEz (v1). APK for sideloading." \
           || gh release upload v1 "build/app/outputs/flutter-apk/pixez-sort-v${{ steps.ver.outputs.version }}.apk" --clobber
+
+      - name: Publish test APK to GitHub Release (v3-dev only)
+        # Rolling pre-release so test builds can be downloaded
+        # straight from a phone browser without a GitHub sign-in
+        # (Actions artifacts require one). Replaced on every
+        # v3-dev build, so the tag always serves the newest test
+        # APK. The master v1 release above is untouched.
+        # User request, 2026-12-06.
+        if: github.ref == 'refs/heads/v3-dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete test-latest --yes --cleanup-tag || true
+          gh release create test-latest "build/app/outputs/flutter-apk/pixez-sort-v${{ steps.ver.outputs.version }}.apk" \
+            --target ${{ github.sha }} \
+            --title "PixEz Sort test build (v${{ steps.ver.outputs.version }})" \
+            --notes "Rolling test build from branch v3-dev. Same signing key as always, so it installs as an update." \
+            --prerelease
