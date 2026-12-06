@@ -252,6 +252,13 @@ Fix in `.github/workflows/build-apk.yml`:
 
 # PixEz Sort — v3.1 fixes (2026-12-06, from on-device testing)
 
+- Build workflow: the APK file is now named with the app version
+  (pixez-sort-v<version>.apk, version read from version.txt at the
+  repo root; the Actions artifact is named the same way). Pure
+  file rename — Android update identity (applicationId + fixed
+  signing key) is unaffected. The master Release publish step
+  uploads the versioned file name too.
+
 - bookmark_page.dart: the bookmark header chips are now a two-row
   layout (both BookmarkPage and BookMarkNestedPage), and the tag
   label is width-capped (110px, ellipsis). A long tag name such as
