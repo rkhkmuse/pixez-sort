@@ -133,6 +133,33 @@ class _BookmarkPageState extends State<BookmarkPage> {
     }
   }
 
+  // PixEz Sort (v3.2, menu entry since v3.3): export the bookmark
+  // cache JSON through the share sheet. The cache file lives in
+  // app-private storage, which file managers cannot read, so
+  // sharing a copy out is the way for the user to inspect it.
+  Future<void> _exportCacheJson() async {
+    final cache = BookmarkCache.forUser(widget.id);
+    await cache.load();
+    await cache.saveNow();
+    final f = await cache.cacheFile();
+    if (!await f.exists()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('キャッシュがまだありません')),
+      );
+      return;
+    }
+    final bytes = await f.readAsBytes();
+    if (!mounted) return;
+    await Sharer.exportUint8List(
+        context, bytes, 'pixez_sort_bookmark_cache_${widget.id}.json');
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+          content: Text('キャッシュJSONを書き出しました（共有先で保存してください）')),
+    );
+  }
+
   Widget buildTopChip(BuildContext context) {
     // PixEz Sort (v3.1): two-row layout. The single row overflowed
     // with long tag names (e.g. "Fate/GrandOrder"), pushing the
@@ -262,49 +289,34 @@ class _BookmarkPageState extends State<BookmarkPage> {
                       },
                     ),
                   ),
+                // PixEz Sort (v3.3): the refresh and export actions
+                // live in one overflow menu. As separate icon
+                // buttons they overflowed the row and the export
+                // button was pushed off-screen (v3.2 bug).
                 if (sortByBookmarks)
-                  IconButton(
-                    icon: Icon(Icons.refresh),
-                    tooltip: 'キャッシュを全件更新',
-                    onPressed: () {
-                      BookmarkCache.requestFullSync(widget.id);
-                      setState(() {
-                        futureGet = _makeSource();
-                      });
-                    },
-                  ),
-                if (sortByBookmarks)
-                  IconButton(
-                    icon: Icon(Icons.ios_share),
-                    tooltip: 'キャッシュJSONを書き出す',
-                    onPressed: () async {
-                      // PixEz Sort (v3.2): export the bookmark cache
-                      // JSON through the share sheet. The cache file
-                      // lives in app-private storage, which file
-                      // managers cannot read, so sharing a copy out
-                      // is the way for the user to inspect it.
-                      final cache = BookmarkCache.forUser(widget.id);
-                      await cache.load();
-                      await cache.saveNow();
-                      final f = await cache.cacheFile();
-                      if (!await f.exists()) {
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('キャッシュがまだありません')),
-                        );
-                        return;
+                  PopupMenuButton<String>(
+                    icon: Icon(Icons.more_vert),
+                    tooltip: 'キャッシュ操作',
+                    onSelected: (value) {
+                      if (value == 'refresh') {
+                        BookmarkCache.requestFullSync(widget.id);
+                        setState(() {
+                          futureGet = _makeSource();
+                        });
+                      } else if (value == 'export') {
+                        _exportCacheJson();
                       }
-                      final bytes = await f.readAsBytes();
-                      if (!mounted) return;
-                      await Sharer.exportUint8List(context, bytes,
-                          'pixez_sort_bookmark_cache_${widget.id}.json');
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                            content: Text(
-                                'キャッシュJSONを書き出しました（共有先で保存してください）')),
-                      );
                     },
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: 'refresh',
+                        child: Text('キャッシュを全件更新'),
+                      ),
+                      PopupMenuItem(
+                        value: 'export',
+                        child: Text('キャッシュJSONを書き出す'),
+                      ),
+                    ],
                   ),
               ],
             ),
@@ -326,7 +338,7 @@ class _WorkTagFilterDialog extends StatelessWidget {
       content: TextField(
         controller: _controller,
         autofocus: true,
-        decoration: InputDecoration(hintText: 'タグ名'),
+        decoration: InputDecoration(hintText: 'タグ名（部分一致）'),
         onSubmitted: (value) =>
             Navigator.pop(context, value.trim()),
       ),
