@@ -83,6 +83,12 @@ class BookmarkCache {
     return File('${dir.path}/pixez_sort_bookmark_cache_$userId.json');
   }
 
+  /// The on-disk cache file (app-private storage). Exposed for
+  /// the export action on the bookmark page: the file itself is
+  /// not reachable by file managers, so the page shares a copy
+  /// out via the share sheet.
+  Future<File> cacheFile() => _file();
+
   Future<void> load() async {
     if (loaded) return;
     loaded = true; // set early: a failed load leaves an empty cache
