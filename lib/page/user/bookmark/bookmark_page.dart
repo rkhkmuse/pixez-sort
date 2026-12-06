@@ -65,6 +65,31 @@ class _BookmarkPageState extends State<BookmarkPage> {
   // bookmark view (null = no filter).
   String? workTagFilter;
 
+  // PixEz Sort (v3.4): bookmark cache size readout for the header
+  // (entry count + JSON file size), refreshed on page open and
+  // after cache-affecting actions. Null until first measured.
+  int? _cacheCount;
+  double? _cacheSizeMb;
+
+  Future<void> _refreshCacheInfo() async {
+    final cache = BookmarkCache.forUser(widget.id);
+    await cache.load();
+    int? sizeBytes;
+    try {
+      final f = await cache.cacheFile();
+      if (await f.exists()) sizeBytes = await f.length();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _cacheCount = cache.entries.length;
+      _cacheSizeMb =
+          sizeBytes == null ? null : sizeBytes / (1024 * 1024);
+    });
+  }
+
+  static String _withCommas(int v) => v.toString().replaceAllMapped(
+      RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
+
   // Builds the bookmark source, carrying the current sort toggle.
   // Recreating the source is what makes LightingList refetch (and,
   // with the flag on, present the loaded items in bookmark order).
@@ -92,6 +117,7 @@ class _BookmarkPageState extends State<BookmarkPage> {
     _scrollController = ScrollController();
     restrict = widget.restrict;
     futureGet = _makeSource(tag: null);
+    _refreshCacheInfo();
     super.initState();
     subscription = topStore.topStream.listen((event) {
       if (event == "302") {
@@ -117,7 +143,7 @@ class _BookmarkPageState extends State<BookmarkPage> {
               source: futureGet,
               scrollController: _scrollController,
               isNested: widget.isNested,
-              header: Container(height: 92),
+              header: Container(height: 112),
             ),
             buildTopChip(context),
           ],
@@ -278,7 +304,10 @@ class _BookmarkPageState extends State<BookmarkPage> {
                         }
                         final result = await showDialog<String>(
                           context: context,
-                          builder: (_) => _WorkTagFilterDialog(),
+                          builder: (_) => _WorkTagFilterDialog(
+                            userId: widget.id,
+                            restrict: restrict,
+                          ),
                         );
                         if (result != null && result.isNotEmpty) {
                           setState(() {
@@ -303,6 +332,7 @@ class _BookmarkPageState extends State<BookmarkPage> {
                         setState(() {
                           futureGet = _makeSource();
                         });
+                        _refreshCacheInfo();
                       } else if (value == 'export') {
                         _exportCacheJson();
                       }
@@ -321,6 +351,30 @@ class _BookmarkPageState extends State<BookmarkPage> {
               ],
             ),
           ),
+          // PixEz Sort (v3.4): always-visible cache readout —
+          // how many entries the bookmark cache JSON holds and
+          // how large the file is.
+          if (_cacheCount != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2.0),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 8.0, vertical: 2.0),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).cardColor.withOpacity(0.9),
+                  borderRadius: BorderRadius.circular(8.0),
+                ),
+                child: Text(
+                  _cacheSizeMb == null
+                      ? 'キャッシュ ${_withCommas(_cacheCount!)}件'
+                      : 'キャッシュ ${_withCommas(_cacheCount!)}件 · ${_cacheSizeMb!.toStringAsFixed(1)} MB',
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(fontSize: 11),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -328,19 +382,115 @@ class _BookmarkPageState extends State<BookmarkPage> {
 }
 
 // PixEz Sort (v3): input dialog for the work-tag filter.
-class _WorkTagFilterDialog extends StatelessWidget {
+// PixEz Sort (v3.4): live tag suggestions from the bookmark
+// cache itself — tags containing the typed text, most frequent
+// first (the number is how many of the user's cached bookmarks
+// carry the tag). Tapping a suggestion applies it; OK applies
+// the raw typed text as a partial-match filter.
+class _WorkTagFilterDialog extends StatefulWidget {
+  final int userId;
+  final String restrict;
+
+  const _WorkTagFilterDialog({
+    required this.userId,
+    required this.restrict,
+  });
+
+  @override
+  State<_WorkTagFilterDialog> createState() =>
+      _WorkTagFilterDialogState();
+}
+
+class _WorkTagFilterDialogState extends State<_WorkTagFilterDialog> {
   final TextEditingController _controller = TextEditingController();
+  List<MapEntry<String, int>> _rankedTags = <MapEntry<String, int>>[];
+  String _input = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTags();
+  }
+
+  Future<void> _loadTags() async {
+    final cache = BookmarkCache.forUser(widget.userId);
+    await cache.load();
+    final counts = <String, int>{};
+    for (final e in cache.entries) {
+      if (e.restrict != widget.restrict) continue;
+      // Both tag kinds, counted once per entry per name — the
+      // filter matches both, so the suggestions cover both.
+      final names = <String>{
+        for (final t in e.illust.tags) t.name,
+        ...e.myTags,
+      };
+      for (final name in names) {
+        counts[name] = (counts[name] ?? 0) + 1;
+      }
+    }
+    final ranked = counts.entries.toList()
+      ..sort((a, b) {
+        final byCount = b.value.compareTo(a.value);
+        if (byCount != 0) return byCount;
+        return a.key.compareTo(b.key);
+      });
+    if (!mounted) return;
+    setState(() {
+      _rankedTags = ranked;
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final input = _input.trim();
+    final suggestions = _rankedTags
+        .where((e) => input.isEmpty || e.key.contains(input))
+        .take(30)
+        .toList();
     return AlertDialog(
       title: Text('作品タグで絞る'),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        decoration: InputDecoration(hintText: 'タグ名（部分一致）'),
-        onSubmitted: (value) =>
-            Navigator.pop(context, value.trim()),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              decoration: InputDecoration(hintText: 'タグ名（部分一致）'),
+              onChanged: (value) {
+                setState(() {
+                  _input = value;
+                });
+              },
+              onSubmitted: (value) =>
+                  Navigator.pop(context, value.trim()),
+            ),
+            if (suggestions.isNotEmpty)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: 240),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: suggestions.length,
+                  itemBuilder: (context, index) {
+                    final s = suggestions[index];
+                    return ListTile(
+                      dense: true,
+                      title: Text(s.key),
+                      trailing: Text('${s.value}'),
+                      onTap: () => Navigator.pop(context, s.key),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
