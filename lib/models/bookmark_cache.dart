@@ -210,13 +210,19 @@ class BookmarkCache {
   }
 
   /// Filtered view in rank order. Null filters match everything.
+  /// Tag filters are partial (substring) matches (v3.3, user
+  /// request): typing プロ also hits プロセカ and
+  /// プロジェクトセカイ.
   List<Illusts> query({String? restrict, String? myTag, String? workTag}) {
     return entries
         .where((e) {
           if (restrict != null && e.restrict != restrict) return false;
-          if (myTag != null && !e.myTags.contains(myTag)) return false;
+          if (myTag != null &&
+              !e.myTags.any((t) => t.contains(myTag))) {
+            return false;
+          }
           if (workTag != null &&
-              !e.illust.tags.any((t) => t.name == workTag)) {
+              !e.illust.tags.any((t) => t.name.contains(workTag))) {
             return false;
           }
           return true;
