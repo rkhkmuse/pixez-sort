@@ -250,6 +250,18 @@ Fix in `.github/workflows/build-apk.yml`:
   minutes; the list displays progressively and re-sorts as pages
   arrive.
 
+# PixEz Sort — v3.3 (2026-12-06)
+
+- Header fix: the full-refresh and cache-export actions now live
+  in a single "⋮" overflow menu on the bookmark page. As separate
+  icon buttons they overflowed the second header row and the
+  export button was pushed off-screen in v3.2.
+- Tag filters are now partial (substring) matches, for both the
+  user's bookmark tags and work tags: typing プロ also matches
+  プロセカ and プロジェクトセカイ. The work-tag dialog hint says
+  so. (Server-side tag fetches still use the exact picked tag;
+  only the cached-view filtering is partial.)
+
 # PixEz Sort — v3.2 (2026-12-06)
 
 - Bookmark cache export: a share icon next to the full-refresh
