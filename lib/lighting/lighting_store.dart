@@ -301,10 +301,24 @@ abstract class _LightingStoreBase with Store {
   Future<void> _syncBookmarkCacheInBackground() async {
     if (_cacheSyncRunning) return;
     _cacheSyncRunning = true;
+    // PixEz Sort (v3.6): publish live progress on the cache so
+    // the bookmark page can show "syncing / stopped / done"
+    // instead of leaving the user guessing while they wait.
+    final cache = BookmarkCache.forUser(source.bookmarkUserId!);
+    cache.syncRunning = true;
+    cache.syncPhase = 'sync';
+    cache.syncPages = 0;
+    cache.syncAdded = 0;
+    cache.syncStoppedReason = null;
+    // PixEz Sort (v3.6): hoisted so the catch block can still
+    // save the resume checkpoint of an interrupted full pass.
+    var full = false;
+    var reachedEnd = false;
+    String? pendingNext;
+    final seen = <int>{};
+    final restrict = _cacheRestrict;
     try {
       final userId = source.bookmarkUserId!;
-      final restrict = _cacheRestrict;
-      final cache = BookmarkCache.forUser(userId);
       await cache.load();
       final now = DateTime.now().millisecondsSinceEpoch;
       // PixEz Sort (v3.5): a manual request always runs a full
@@ -315,19 +329,33 @@ abstract class _LightingStoreBase with Store {
       final manualFull = BookmarkCache.consumeFullSyncRequest(userId);
       final autoFullDue = cache.lastFullSyncAt == 0 ||
           now - cache.lastFullSyncAt > 7 * 24 * 3600 * 1000;
-      final full = manualFull ||
+      // PixEz Sort (v3.6): a pass holding a resume checkpoint
+      // is exempt from the once-a-day gate — continuing it is
+      // the whole point; the gate only throttles fresh starts.
+      final hasCheckpoint = cache.fullSyncNextUrl != null &&
+          cache.fullSyncRestrict == restrict;
+      full = manualFull ||
           (autoFullDue &&
-              now - cache.lastFullSyncAttemptAt > 24 * 3600 * 1000);
+              (hasCheckpoint ||
+                  now - cache.lastFullSyncAttemptAt >
+                      24 * 3600 * 1000));
       if (full) {
         cache.lastFullSyncAttemptAt = now;
         await cache.saveNow();
       }
-      final seen = <int>{};
       var pages = 0;
       var noNewStreak = 0;
-      var reachedEnd = false;
-      Response res =
-          await apiClient.getBookmarksIllust(userId, restrict, null);
+      // PixEz Sort (v3.6): resume an interrupted full pass from
+      // its stored cursor instead of restarting at the front;
+      // the seen set continues from the checkpoint so the final
+      // prune stays correct.
+      final resumeUrl = (full && cache.fullSyncRestrict == restrict)
+          ? cache.fullSyncNextUrl
+          : null;
+      if (resumeUrl != null) seen.addAll(cache.fullSyncSeenIds);
+      Response res = resumeUrl != null
+          ? await apiClient.getNext(resumeUrl)
+          : await apiClient.getBookmarksIllust(userId, restrict, null);
       while (true) {
         final recommend = Recommend.fromJson(res.data);
         final items = recommend.illusts;
@@ -336,7 +364,10 @@ abstract class _LightingStoreBase with Store {
         cache.upsertAll(items, restrict);
         seen.addAll(items.map((e) => e.id));
         pages++;
+        cache.syncPages = pages;
+        cache.syncAdded += fresh;
         final next = recommend.nextUrl;
+        pendingNext = next;
         if (next == null || next.isEmpty) {
           reachedEnd = true;
           break;
@@ -356,19 +387,55 @@ abstract class _LightingStoreBase with Store {
         // hundreds of pages makes Pixiv answer with its rate-limit
         // ("please wait") response; this sync is background and
         // best-effort, so slow is fine.
-        await Future.delayed(const Duration(milliseconds: 2500));
+        await Future.delayed(
+          Duration(milliseconds: userSetting.fetchIntervalMs));
         res = await apiClient.getNext(next);
       }
       if (full && reachedEnd) {
         cache.pruneUnseen(restrict, seen);
+        cache.fullSyncNextUrl = null;
+        cache.fullSyncRestrict = null;
+        cache.fullSyncSeenIds = <int>{};
         cache.lastFullSyncAt = DateTime.now().millisecondsSinceEpoch;
+        cache.syncPhase = 'tags';
         await _syncBookmarkTags(cache);
+      } else if (full &&
+          pendingNext != null &&
+          pendingNext.isNotEmpty) {
+        // Stopped mid-pass (page cap): keep the checkpoint.
+        cache.fullSyncNextUrl = pendingNext;
+        cache.fullSyncRestrict = restrict;
+        cache.fullSyncSeenIds = seen;
       }
+      cache.lastSyncCompleted = true;
       await cache.saveNow();
       if (_cacheMode) _fillFromCache(cache);
     } catch (e) {
-      // Sync is best-effort; the cached view stays usable.
+      // Sync is best-effort; the cached view stays usable. The
+      // stop is still recorded (v3.6) so the page can say why,
+      // and an interrupted full pass keeps its checkpoint.
+      if (full) {
+        if (!reachedEnd &&
+            pendingNext != null &&
+            pendingNext.isNotEmpty) {
+          cache.fullSyncNextUrl = pendingNext;
+          cache.fullSyncRestrict = restrict;
+          cache.fullSyncSeenIds = seen;
+        }
+        await cache.saveNow();
+      }
+      final msg = e.toString();
+      cache.syncStoppedReason =
+          (msg.contains('お待ちください') ||
+                  msg.contains('403') ||
+                  msg.contains('429'))
+              ? '制限'
+              : 'エラー';
+      cache.lastSyncCompleted = false;
     } finally {
+      cache.syncRunning = false;
+      cache.syncPhase = '';
+      cache.lastSyncFinishedAt = DateTime.now().millisecondsSinceEpoch;
       _cacheSyncRunning = false;
     }
   }
@@ -383,7 +450,10 @@ abstract class _LightingStoreBase with Store {
     try {
       final resp = await apiClient.getUserBookmarkTagsIllust(userId,
           restrict: restrict);
+      cache.syncTagTotal = resp.bookmarkTags.length;
+      cache.syncTagIndex = 0;
       for (final tag in resp.bookmarkTags) {
+        cache.syncTagIndex++;
         // PixEz Sort (v3.5): isolate each tag's pass — one tag
         // hitting the rate limit no longer aborts the remaining
         // tags — and record which tags' passes reached the end.
@@ -405,7 +475,8 @@ abstract class _LightingStoreBase with Store {
             if (pages >= 200) break;
             // PixEz Sort (v3.1): pacing, same reason as the cache
             // sync above — unpaced bursts trip Pixiv's rate limit.
-            await Future.delayed(const Duration(milliseconds: 2500));
+            await Future.delayed(
+          Duration(milliseconds: userSetting.fetchIntervalMs));
             res = await apiClient.getNext(next);
           }
           if (reachedEnd) {
@@ -414,7 +485,8 @@ abstract class _LightingStoreBase with Store {
         } catch (e) {
           // This tag stays unmarked; a later sync retries it.
         }
-        await Future.delayed(const Duration(milliseconds: 2500));
+        await Future.delayed(
+          Duration(milliseconds: userSetting.fetchIntervalMs));
       }
     } catch (e) {
       // Tag membership is best-effort.
@@ -446,8 +518,10 @@ abstract class _LightingStoreBase with Store {
         iStores.length < 30000) {
       // PixEz Sort (v3.1): pace the extra page fetches; an
       // unpaced burst trips Pixiv's rate limit ("please wait").
-      // PixEz Sort (v3.5): 2.5s apart — 1s still tripped it.
-      await Future.delayed(const Duration(milliseconds: 2500));
+      // PixEz Sort (v3.5): the interval became user-configurable
+      // in v3.6 (default 2.5s; 1s tripped the limit).
+      await Future.delayed(
+          Duration(milliseconds: userSetting.fetchIntervalMs));
       final before = iStores.length;
       final ok = await fetchNext();
       if (!ok) break;
