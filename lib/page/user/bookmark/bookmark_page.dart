@@ -71,6 +71,12 @@ class _BookmarkPageState extends State<BookmarkPage> {
   int? _cacheCount;
   double? _cacheSizeMb;
 
+  // PixEz Sort (v3.6): sync status line under the cache readout,
+  // refreshed by a timer while the page is open so progress (or
+  // a stop) is visible while the user leaves the page sitting.
+  String? _syncStatusText;
+  Timer? _infoTimer;
+
   Future<void> _refreshCacheInfo() async {
     final cache = BookmarkCache.forUser(widget.id);
     await cache.load();
@@ -84,7 +90,28 @@ class _BookmarkPageState extends State<BookmarkPage> {
       _cacheCount = cache.entries.length;
       _cacheSizeMb =
           sizeBytes == null ? null : sizeBytes / (1024 * 1024);
+      _syncStatusText = _buildSyncStatusText(cache);
     });
+  }
+
+  static String _twoDigits(int v) => v.toString().padLeft(2, '0');
+
+  String? _buildSyncStatusText(BookmarkCache cache) {
+    if (cache.syncRunning) {
+      if (cache.syncPhase == 'tags') {
+        return 'タグ収集中 ${cache.syncTagIndex}/${cache.syncTagTotal}';
+      }
+      return '同期中 ${cache.syncPages}ページ・新規${cache.syncAdded}件';
+    }
+    if (cache.lastSyncFinishedAt == 0) return null;
+    final at = DateTime.fromMillisecondsSinceEpoch(
+        cache.lastSyncFinishedAt);
+    final hhmm = '${_twoDigits(at.hour)}:${_twoDigits(at.minute)}';
+    if (cache.syncStoppedReason != null) {
+      return '同期停止（${cache.syncStoppedReason}） $hhmm';
+    }
+    if (cache.lastSyncCompleted) return '同期完了 $hhmm';
+    return null;
   }
 
   static String _withCommas(int v) => v.toString().replaceAllMapped(
@@ -118,6 +145,8 @@ class _BookmarkPageState extends State<BookmarkPage> {
     restrict = widget.restrict;
     futureGet = _makeSource(tag: null);
     _refreshCacheInfo();
+    _infoTimer = Timer.periodic(
+        const Duration(seconds: 2), (_) => _refreshCacheInfo());
     super.initState();
     subscription = topStore.topStream.listen((event) {
       if (event == "302") {
@@ -128,6 +157,7 @@ class _BookmarkPageState extends State<BookmarkPage> {
 
   @override
   void dispose() {
+    _infoTimer?.cancel();
     subscription.cancel();
     _scrollController.dispose();
     super.dispose();
@@ -143,7 +173,7 @@ class _BookmarkPageState extends State<BookmarkPage> {
               source: futureGet,
               scrollController: _scrollController,
               isNested: widget.isNested,
-              header: Container(height: 112),
+              header: Container(height: 130),
             ),
             buildTopChip(context),
           ],
@@ -179,11 +209,46 @@ class _BookmarkPageState extends State<BookmarkPage> {
     if (!mounted) return;
     await Sharer.exportUint8List(
         context, bytes, 'pixez_sort_bookmark_cache_${widget.id}.json');
+
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
           content: Text('キャッシュJSONを書き出しました（共有先で保存してください）')),
     );
+  }
+
+  // PixEz Sort (v3.6): let the user tune the automatic fetch
+  // pacing (sync / tag passes / sort fetch loop). Applies to
+  // fetches started after the change; manual scroll-triggered
+  // loads are not paced by it.
+  Future<void> _showIntervalDialog() async {
+    const options = <int>[1000, 1500, 2000, 2500, 3000, 5000];
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('取得間隔'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final ms in options)
+              RadioListTile<int>(
+                title: Text('${(ms / 1000).toStringAsFixed(1)}秒'),
+                value: ms,
+                groupValue: userSetting.fetchIntervalMs,
+                onChanged: (v) async {
+                  if (v != null) {
+                    await userSetting.setFetchIntervalMs(v);
+                  }
+                  if (dialogContext.mounted) {
+                    Navigator.of(dialogContext).pop();
+                  }
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
   }
 
   Widget buildTopChip(BuildContext context) {
@@ -335,6 +400,8 @@ class _BookmarkPageState extends State<BookmarkPage> {
                         _refreshCacheInfo();
                       } else if (value == 'export') {
                         _exportCacheJson();
+                      } else if (value == 'interval') {
+                        _showIntervalDialog();
                       }
                     },
                     itemBuilder: (context) => [
@@ -345,6 +412,11 @@ class _BookmarkPageState extends State<BookmarkPage> {
                       PopupMenuItem(
                         value: 'export',
                         child: Text('キャッシュJSONを書き出す'),
+                      ),
+                      PopupMenuItem(
+                        value: 'interval',
+                        child: Text(
+                            '取得間隔を設定（現在 ${(userSetting.fetchIntervalMs / 1000).toStringAsFixed(1)}秒）'),
                       ),
                     ],
                   ),
@@ -364,14 +436,27 @@ class _BookmarkPageState extends State<BookmarkPage> {
                   color: Theme.of(context).cardColor.withOpacity(0.9),
                   borderRadius: BorderRadius.circular(8.0),
                 ),
-                child: Text(
-                  _cacheSizeMb == null
-                      ? 'キャッシュ ${_withCommas(_cacheCount!)}件'
-                      : 'キャッシュ ${_withCommas(_cacheCount!)}件 · ${_cacheSizeMb!.toStringAsFixed(1)} MB',
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(fontSize: 11),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _cacheSizeMb == null
+                          ? 'キャッシュ ${_withCommas(_cacheCount!)}件'
+                          : 'キャッシュ ${_withCommas(_cacheCount!)}件 · ${_cacheSizeMb!.toStringAsFixed(1)} MB',
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(fontSize: 11),
+                    ),
+                    if (_syncStatusText != null)
+                      Text(
+                        _syncStatusText!,
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(fontSize: 11),
+                      ),
+                  ],
                 ),
               ),
             ),
