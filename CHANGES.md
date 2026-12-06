@@ -250,6 +250,36 @@ Fix in `.github/workflows/build-apk.yml`:
   minutes; the list displays progressively and re-sorts as pages
   arrive.
 
+# PixEz Sort — v3.5 (prepared 2026-12-07, NOT pushed)
+
+Reported on v3.4 (2026-12-07): opening the プロセカ bookmark-tag
+view fetched heavily and hit Pixiv's rate limit ("please
+wait"), leaving a partially sorted list (the true #3 work not
+yet on top); the untagged view was fine, and the cache size did
+not change. Diagnosis: the tag's bookmark-tag membership had
+never been fully collected, so the cache fast path refused and
+the app paged the whole tag list over the network; the rate
+limit broke that pass midway. The cache size was no signal —
+the tag's works were already cached as entries; only the small
+membership data was missing.
+
+Fixes:
+- Per-tag membership completion tracking
+  (BookmarkCache.completedTagSyncs, persisted): the cached tag
+  view is served only for tags whose collection has reached
+  the end of the tag's list at least once. Tag-scoped network
+  passes and background tag passes record completion; each
+  tag's background pass is isolated so one failure no longer
+  aborts the remaining tags.
+- Automatic full syncs start at most once a day
+  (lastFullSyncAttemptAt, persisted): an interrupted full pass
+  no longer restarts from page one on every open. Manual
+  full-refresh requests are unaffected.
+- Pacing raised 1.0–1.5s → 2.5s in the background sync, the
+  tag passes, and the sort fetch loop.
+Files: lib/models/bookmark_cache.dart,
+lib/lighting/lighting_store.dart, version.txt, CHANGES.md.
+
 # PixEz Sort — v3.4 (prepared 2026-12-07, NOT pushed)
 
 Status: code is ready in the work copy, but the user asked to
