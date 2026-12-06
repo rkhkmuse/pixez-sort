@@ -250,6 +250,51 @@ Fix in `.github/workflows/build-apk.yml`:
   minutes; the list displays progressively and re-sorts as pages
   arrive.
 
+# PixEz Sort — v3.6 (prepared 2026-12-07, NOT pushed)
+
+- [requested 2026-12-07] The automatic fetch interval is now
+  user-configurable: UserSetting.fetchIntervalMs (persisted,
+  default 2500 ms, clamped 500–10000) drives all four paced
+  waits in the lighting store (background sync, tag passes,
+  sort fetch loop). The bookmark page's ⋮ menu gains
+  「取得間隔を設定（現在 X.X秒）」, opening a radio dialog
+  (1.0 / 1.5 / 2.0 / 2.5 / 3.0 / 5.0 s). Applies to fetches
+  started after the change; manual scroll-triggered loads are
+  not paced. Files: lib/store/user_setting.dart,
+  lib/lighting/lighting_store.dart,
+  lib/page/user/bookmark/bookmark_page.dart, version.txt,
+  CHANGES.md. (v3.5 was already building when this was
+  requested, so it ships as v3.6.)
+
+- [requested 2026-12-07] Sync status is now visible: the
+  background sync publishes live progress on the cache
+  (phase, pages fetched, new entries, tag pass x/y, stop
+  reason), and the header readout gains a second 11sp line —
+  「同期中 Nページ・新規M件」 / 「タグ収集中 x/y」 /
+  「同期完了 HH:MM」 / 「同期停止（制限） HH:MM」 — refreshed
+  every 2 s while the page is open. This answers his report
+  that he could not tell whether leaving the page open was
+  making progress (and that the MB readout alone, 32.2 MB,
+  did not move: most entries were already cached). Header
+  reserve height 112 → 130. Files:
+  lib/models/bookmark_cache.dart,
+  lib/lighting/lighting_store.dart,
+  lib/page/user/bookmark/bookmark_page.dart.
+
+- [reported 2026-12-07] Resumable full sync. His cache held
+  only ~8,000 of ~20,000 entries (32.2 MB): passes read
+  newest-first and every interruption restarted at the front,
+  so the same newest segment was re-read forever and the
+  older tail was never reached. A full pass now persists a
+  resume checkpoint (Pixiv next_url cursor + restrict +
+  accumulated seen ids) whenever it stops mid-pass — error,
+  rate limit, or page cap — and the next pass continues from
+  there; the checkpoint is exempt from the v3.5 once-a-day
+  auto-start gate, and completion prunes against the
+  accumulated seen set and clears the checkpoint. Files:
+  lib/models/bookmark_cache.dart,
+  lib/lighting/lighting_store.dart.
+
 # PixEz Sort — v3.5 (prepared 2026-12-07, NOT pushed)
 
 Reported on v3.4 (2026-12-07): opening the プロセカ bookmark-tag
