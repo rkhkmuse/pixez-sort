@@ -48,6 +48,9 @@ abstract class _UserSetting with Store {
   static const String FEED_PREVIEW_QUALITY = "feed_preview_quality";
   static const String SINGLE_FOLDER_KEY = "single_folder";
   static const String SAVE_FORMAT_KEY = "save_format";
+  // PixEz Sort (v3.6): user-configurable pacing (ms) for the
+  // bookmark cache sync / tag passes / sort fetch loop.
+  static const String FETCH_INTERVAL_MS_KEY = "fetch_interval_ms";
   static const String LANGUAGE_NUM_KEY = "language_num";
   static const String LEGACY_WELCOME_PAGE_NUM_KEY = "welcome_page_num";
   static const String WELCOME_PAGE_TYPE_KEY = "welcome_page_type";
@@ -171,6 +174,10 @@ abstract class _UserSetting with Store {
   String? proxyUrl;
   @observable
   bool singleFolder = false;
+  // PixEz Sort (v3.6): pacing between automatic page fetches, in
+  // milliseconds (default 2500). Plain field on purpose: it is
+  // read at fetch time, no MobX reactivity/codegen needed.
+  int fetchIntervalMs = 2500;
   @observable
   bool overSanityLevelFolder = false;
   @observable
@@ -591,6 +598,7 @@ abstract class _UserSetting with Store {
     zoomQuality = prefs.getInt(ZOOM_QUALITY_KEY) ?? 0;
     feedPreviewQuality = prefs.getInt(FEED_PREVIEW_QUALITY) ?? 0;
     singleFolder = prefs.getBool(SINGLE_FOLDER_KEY) ?? false;
+    fetchIntervalMs = prefs.getInt(FETCH_INTERVAL_MS_KEY) ?? 2500;
     displayMode = prefs.getInt('display_mode');
     hIsNotAllow = prefs.getBool('h_is_not_allow') ?? false;
     pictureQuality = prefs.getInt(PICTURE_QUALITY_KEY) ?? 0;
@@ -803,6 +811,14 @@ abstract class _UserSetting with Store {
   Future<void> setSingleFolder(bool value) async {
     await prefs.setBool(SINGLE_FOLDER_KEY, value);
     singleFolder = value;
+  }
+
+  // PixEz Sort (v3.6): see fetchIntervalMs. Clamped to a sane
+  // range so a stray value cannot turn into a request burst.
+  Future<void> setFetchIntervalMs(int value) async {
+    final clamped = value.clamp(500, 10000);
+    await prefs.setInt(FETCH_INTERVAL_MS_KEY, clamped);
+    fetchIntervalMs = clamped;
   }
 
   final languageList = Languages.map((e) => e.language).toList();
