@@ -91,11 +91,19 @@ Future<String> buildSaveFileName(
       await userSetting.setFileNameEval(0);
     }
   }
+  final now = DateTime.now();
+  String two(int v) => v.toString().padLeft(2, '0');
+  final saveDate =
+      "${now.year}${two(now.month)}${two(now.day)}";
+  final saveTime =
+      "${two(now.hour)}${two(now.minute)}${two(now.second)}";
   final result = userSetting.format!
       .replaceAll("{illust_id}", illust.id.toString())
       .replaceAll("{user_id}", illust.user.id.toString())
       .replaceAll("{part}", index.toString())
       .replaceAll("{user_name}", illust.user.name.toString())
+      .replaceAll("{save_date}", saveDate)
+      .replaceAll("{save_time}", saveTime)
       .replaceAll("{title}", illust.title);
   if (withExtension) {
     return "$result$memType".toLegal();
