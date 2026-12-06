@@ -250,6 +250,19 @@ Fix in `.github/workflows/build-apk.yml`:
   minutes; the list displays progressively and re-sorts as pages
   arrive.
 
+# PixEz Sort — v3.2 (2026-12-06)
+
+- Bookmark cache export: a share icon next to the full-refresh
+  button on the bookmark page (visible while the bookmark-count
+  sort is ON) writes the cache JSON out through the Android share
+  sheet (via the existing Sharer helper), so the user can save or
+  send the file somewhere they can open it. The cache file itself
+  stays in app-private storage. A snackbar confirms the export,
+  or reports that no cache exists yet.
+- Build workflow: ~/.gradle is now cached between Actions runs
+  (actions/cache), so later builds restore the previous build's
+  Gradle downloads instead of starting cold.
+
 # PixEz Sort — v3.1 fixes (2026-12-06, from on-device testing)
 
 - Build workflow: the APK file is now named with the app version
