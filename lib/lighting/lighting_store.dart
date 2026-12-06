@@ -167,9 +167,12 @@ abstract class _LightingStoreBase with Store {
       await cache.load();
       if (cache.entries.isEmpty) return false;
       final tag = source.bookmarkTag;
-      if (tag != null &&
-          !cache.entries.any((e) =>
-              e.restrict == _cacheRestrict && e.myTags.contains(tag))) {
+      // PixEz Sort (v3.5): serve a tag view from the cache only
+      // when that tag's membership collection has completed at
+      // least once (see BookmarkCache.completedTagSyncs). The old
+      // check — any entry carrying the tag — let a half-collected
+      // membership pose as the complete sorted result.
+      if (tag != null && !cache.isTagSyncComplete(_cacheRestrict, tag)) {
         return false;
       }
       _fillFromCache(cache);
@@ -261,8 +264,23 @@ abstract class _LightingStoreBase with Store {
   // filtered) cache view. A tag-scoped or incomplete pass never
   // prunes.
   Future<void> _finalizeCacheSyncIfComplete() async {
-    if (source.bookmarkTag != null) return;
     if (nextUrl != null && nextUrl!.isNotEmpty) return;
+    // PixEz Sort (v3.5): a tag-scoped pass that reached the end
+    // of the tag's list has collected that tag's full membership
+    // (fetchNext upserts with addTag): record it and swap to the
+    // authoritative cache view. A tag pass never prunes.
+    if (source.bookmarkTag != null) {
+      try {
+        final cache = BookmarkCache.forUser(source.bookmarkUserId!);
+        await cache.load();
+        cache.markTagSyncComplete(_cacheRestrict, source.bookmarkTag!);
+        await cache.saveNow();
+        _fillFromCache(cache);
+      } catch (e) {
+        // Cache maintenance must never break the list.
+      }
+      return;
+    }
     try {
       final cache = BookmarkCache.forUser(source.bookmarkUserId!);
       await cache.load();
@@ -289,9 +307,21 @@ abstract class _LightingStoreBase with Store {
       final cache = BookmarkCache.forUser(userId);
       await cache.load();
       final now = DateTime.now().millisecondsSinceEpoch;
-      final full = BookmarkCache.consumeFullSyncRequest(userId) ||
-          cache.lastFullSyncAt == 0 ||
+      // PixEz Sort (v3.5): a manual request always runs a full
+      // pass, but an AUTOMATIC full pass (first run / weekly)
+      // starts at most once a day — an interrupted pass no longer
+      // restarts from page one on every open, re-reading entries
+      // the cache already has until the rate limit bites.
+      final manualFull = BookmarkCache.consumeFullSyncRequest(userId);
+      final autoFullDue = cache.lastFullSyncAt == 0 ||
           now - cache.lastFullSyncAt > 7 * 24 * 3600 * 1000;
+      final full = manualFull ||
+          (autoFullDue &&
+              now - cache.lastFullSyncAttemptAt > 24 * 3600 * 1000);
+      if (full) {
+        cache.lastFullSyncAttemptAt = now;
+        await cache.saveNow();
+      }
       final seen = <int>{};
       var pages = 0;
       var noNewStreak = 0;
@@ -326,7 +356,7 @@ abstract class _LightingStoreBase with Store {
         // hundreds of pages makes Pixiv answer with its rate-limit
         // ("please wait") response; this sync is background and
         // best-effort, so slow is fine.
-        await Future.delayed(const Duration(milliseconds: 1500));
+        await Future.delayed(const Duration(milliseconds: 2500));
         res = await apiClient.getNext(next);
       }
       if (full && reachedEnd) {
@@ -354,22 +384,37 @@ abstract class _LightingStoreBase with Store {
       final resp = await apiClient.getUserBookmarkTagsIllust(userId,
           restrict: restrict);
       for (final tag in resp.bookmarkTags) {
-        var pages = 0;
-        Response res =
-            await apiClient.getBookmarksIllust(userId, restrict, tag.name);
-        while (true) {
-          final recommend = Recommend.fromJson(res.data);
-          cache.upsertAll(recommend.illusts, restrict,
-              addTag: tag.name);
-          pages++;
-          final next = recommend.nextUrl;
-          if (next == null || next.isEmpty || pages >= 200) break;
-          // PixEz Sort (v3.1): pacing, same reason as the cache
-          // sync above — unpaced bursts trip Pixiv's rate limit.
-          await Future.delayed(const Duration(milliseconds: 1500));
-          res = await apiClient.getNext(next);
+        // PixEz Sort (v3.5): isolate each tag's pass — one tag
+        // hitting the rate limit no longer aborts the remaining
+        // tags — and record which tags' passes reached the end.
+        try {
+          var pages = 0;
+          var reachedEnd = false;
+          Response res =
+              await apiClient.getBookmarksIllust(userId, restrict, tag.name);
+          while (true) {
+            final recommend = Recommend.fromJson(res.data);
+            cache.upsertAll(recommend.illusts, restrict,
+                addTag: tag.name);
+            pages++;
+            final next = recommend.nextUrl;
+            if (next == null || next.isEmpty) {
+              reachedEnd = true;
+              break;
+            }
+            if (pages >= 200) break;
+            // PixEz Sort (v3.1): pacing, same reason as the cache
+            // sync above — unpaced bursts trip Pixiv's rate limit.
+            await Future.delayed(const Duration(milliseconds: 2500));
+            res = await apiClient.getNext(next);
+          }
+          if (reachedEnd) {
+            cache.markTagSyncComplete(restrict, tag.name);
+          }
+        } catch (e) {
+          // This tag stays unmarked; a later sync retries it.
         }
-        await Future.delayed(const Duration(milliseconds: 1500));
+        await Future.delayed(const Duration(milliseconds: 2500));
       }
     } catch (e) {
       // Tag membership is best-effort.
@@ -399,9 +444,10 @@ abstract class _LightingStoreBase with Store {
         nextUrl!.isNotEmpty &&
         extraPages < 999 &&
         iStores.length < 30000) {
-      // PixEz Sort (v3.1): pace the extra page fetches (1s apart);
-      // an unpaced burst trips Pixiv's rate limit ("please wait").
-      await Future.delayed(const Duration(milliseconds: 1000));
+      // PixEz Sort (v3.1): pace the extra page fetches; an
+      // unpaced burst trips Pixiv's rate limit ("please wait").
+      // PixEz Sort (v3.5): 2.5s apart — 1s still tripped it.
+      await Future.delayed(const Duration(milliseconds: 2500));
       final before = iStores.length;
       final ok = await fetchNext();
       if (!ok) break;
