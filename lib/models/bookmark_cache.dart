@@ -221,8 +221,14 @@ class BookmarkCache {
               !e.myTags.any((t) => t.contains(myTag))) {
             return false;
           }
+          // The text filter matches BOTH tag kinds (v3.4 fix):
+          // the work's public tags and the user's own bookmark
+          // tags. From the user's side both are just "tags" —
+          // typing プロセカ must also surface works he tagged
+          // プロセカ himself.
           if (workTag != null &&
-              !e.illust.tags.any((t) => t.name.contains(workTag))) {
+              !e.illust.tags.any((t) => t.name.contains(workTag)) &&
+              !e.myTags.any((t) => t.contains(workTag))) {
             return false;
           }
           return true;
