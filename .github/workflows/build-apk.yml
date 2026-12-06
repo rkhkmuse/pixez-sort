@@ -32,6 +32,14 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Read app version
+        # PixEz Sort's own version lives in version.txt at the repo
+        # root (bump it per release). It only names the APK file;
+        # Android update identity is the applicationId + signing
+        # key, never the file name.
+        id: ver
+        run: echo "version=$(tr -d '[:space:]' < version.txt)" >> "$GITHUB_OUTPUT"
+
       - name: Free disk space
         # GitHub-hosted runners have little free disk; the Flutter +
         # Gradle + NDK workload filled it during run #4 ("No space
@@ -100,10 +108,19 @@ jobs:
         # roughly halves the APK size and build disk usage.
         run: flutter build apk --release --no-pub --target-platform android-arm64
 
+      - name: Name the APK with its version
+        # e.g. pixez-sort-v3.1.apk, so downloaded builds are easy
+        # to tell apart (user request, 2026-12-06). Pure rename:
+        # update installs are unaffected.
+        run: |
+          mv build/app/outputs/flutter-apk/app-release.apk \
+            "build/app/outputs/flutter-apk/pixez-sort-v${{ steps.ver.outputs.version }}.apk"
+          ls -la build/app/outputs/flutter-apk/
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pixez-sort-apk
+          name: pixez-sort-v${{ steps.ver.outputs.version }}-apk
           path: build/app/outputs/flutter-apk/*.apk
           retention-days: 3
           if-no-files-found: error
@@ -118,7 +135,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1 build/app/outputs/flutter-apk/app-release.apk \
+          gh release create v1 "build/app/outputs/flutter-apk/pixez-sort-v${{ steps.ver.outputs.version }}.apk" \
             --title "PixEz Sort v1" \
             --notes "ブックマーク数順ソート付き PixEz (v1). APK for sideloading." \
-          || gh release upload v1 build/app/outputs/flutter-apk/app-release.apk --clobber
+          || gh release upload v1 "build/app/outputs/flutter-apk/pixez-sort-v${{ steps.ver.outputs.version }}.apk" --clobber
