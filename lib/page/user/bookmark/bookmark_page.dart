@@ -23,6 +23,7 @@ import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/component/illust_card.dart';
 import 'package:pixez/component/pixez_default_header.dart';
 import 'package:pixez/component/sort_group.dart';
+import 'package:pixez/er/sharer.dart';
 import 'package:pixez/exts.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/lighting/lighting_page.dart';
@@ -270,6 +271,39 @@ class _BookmarkPageState extends State<BookmarkPage> {
                       setState(() {
                         futureGet = _makeSource();
                       });
+                    },
+                  ),
+                if (sortByBookmarks)
+                  IconButton(
+                    icon: Icon(Icons.ios_share),
+                    tooltip: 'キャッシュJSONを書き出す',
+                    onPressed: () async {
+                      // PixEz Sort (v3.2): export the bookmark cache
+                      // JSON through the share sheet. The cache file
+                      // lives in app-private storage, which file
+                      // managers cannot read, so sharing a copy out
+                      // is the way for the user to inspect it.
+                      final cache = BookmarkCache.forUser(widget.id);
+                      await cache.load();
+                      await cache.saveNow();
+                      final f = await cache.cacheFile();
+                      if (!await f.exists()) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('キャッシュがまだありません')),
+                        );
+                        return;
+                      }
+                      final bytes = await f.readAsBytes();
+                      if (!mounted) return;
+                      await Sharer.exportUint8List(context, bytes,
+                          'pixez_sort_bookmark_cache_${widget.id}.json');
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                            content: Text(
+                                'キャッシュJSONを書き出しました（共有先で保存してください）')),
+                      );
                     },
                   ),
               ],
