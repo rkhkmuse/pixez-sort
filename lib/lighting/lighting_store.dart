@@ -322,6 +322,11 @@ abstract class _LightingStoreBase with Store {
         } else if (pages >= 1000) {
           break;
         }
+        // PixEz Sort (v3.1): pace page fetches. Bursting through
+        // hundreds of pages makes Pixiv answer with its rate-limit
+        // ("please wait") response; this sync is background and
+        // best-effort, so slow is fine.
+        await Future.delayed(const Duration(milliseconds: 1500));
         res = await apiClient.getNext(next);
       }
       if (full && reachedEnd) {
@@ -359,8 +364,12 @@ abstract class _LightingStoreBase with Store {
           pages++;
           final next = recommend.nextUrl;
           if (next == null || next.isEmpty || pages >= 200) break;
+          // PixEz Sort (v3.1): pacing, same reason as the cache
+          // sync above — unpaced bursts trip Pixiv's rate limit.
+          await Future.delayed(const Duration(milliseconds: 1500));
           res = await apiClient.getNext(next);
         }
+        await Future.delayed(const Duration(milliseconds: 1500));
       }
     } catch (e) {
       // Tag membership is best-effort.
@@ -390,6 +399,9 @@ abstract class _LightingStoreBase with Store {
         nextUrl!.isNotEmpty &&
         extraPages < 999 &&
         iStores.length < 30000) {
+      // PixEz Sort (v3.1): pace the extra page fetches (1s apart);
+      // an unpaced burst trips Pixiv's rate limit ("please wait").
+      await Future.delayed(const Duration(milliseconds: 1000));
       final before = iStores.length;
       final ok = await fetchNext();
       if (!ok) break;
