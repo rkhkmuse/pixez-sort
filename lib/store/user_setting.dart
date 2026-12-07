@@ -51,6 +51,11 @@ abstract class _UserSetting with Store {
   // PixEz Sort (v3.6): user-configurable pacing (ms) for the
   // bookmark cache sync / tag passes / sort fetch loop.
   static const String FETCH_INTERVAL_MS_KEY = "fetch_interval_ms";
+  // PixEz Sort (v3.8): bookmark-tag list display preferences
+  // (sort by count vs by name; hide one-work tags).
+  static const String TAG_LIST_SORT_BY_COUNT_KEY =
+      "tag_list_sort_by_count";
+  static const String HIDE_SINGLE_TAGS_KEY = "hide_single_tags";
   static const String LANGUAGE_NUM_KEY = "language_num";
   static const String LEGACY_WELCOME_PAGE_NUM_KEY = "welcome_page_num";
   static const String WELCOME_PAGE_TYPE_KEY = "welcome_page_type";
@@ -178,6 +183,10 @@ abstract class _UserSetting with Store {
   // milliseconds (default 2500). Plain field on purpose: it is
   // read at fetch time, no MobX reactivity/codegen needed.
   int fetchIntervalMs = 2500;
+  // PixEz Sort (v3.8): tag list display prefs, plain fields
+  // like fetchIntervalMs (read at build time).
+  bool tagListSortByCount = true;
+  bool hideSingleTags = false;
   @observable
   bool overSanityLevelFolder = false;
   @observable
@@ -599,6 +608,9 @@ abstract class _UserSetting with Store {
     feedPreviewQuality = prefs.getInt(FEED_PREVIEW_QUALITY) ?? 0;
     singleFolder = prefs.getBool(SINGLE_FOLDER_KEY) ?? false;
     fetchIntervalMs = prefs.getInt(FETCH_INTERVAL_MS_KEY) ?? 2500;
+    tagListSortByCount =
+        prefs.getBool(TAG_LIST_SORT_BY_COUNT_KEY) ?? true;
+    hideSingleTags = prefs.getBool(HIDE_SINGLE_TAGS_KEY) ?? false;
     displayMode = prefs.getInt('display_mode');
     hIsNotAllow = prefs.getBool('h_is_not_allow') ?? false;
     pictureQuality = prefs.getInt(PICTURE_QUALITY_KEY) ?? 0;
@@ -819,6 +831,17 @@ abstract class _UserSetting with Store {
     final clamped = value.clamp(500, 10000);
     await prefs.setInt(FETCH_INTERVAL_MS_KEY, clamped);
     fetchIntervalMs = clamped;
+  }
+
+  // PixEz Sort (v3.8): see the tag list display prefs.
+  Future<void> setTagListSortByCount(bool value) async {
+    await prefs.setBool(TAG_LIST_SORT_BY_COUNT_KEY, value);
+    tagListSortByCount = value;
+  }
+
+  Future<void> setHideSingleTags(bool value) async {
+    await prefs.setBool(HIDE_SINGLE_TAGS_KEY, value);
+    hideSingleTags = value;
   }
 
   final languageList = Languages.map((e) => e.language).toList();
