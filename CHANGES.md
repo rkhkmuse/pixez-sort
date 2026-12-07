@@ -250,6 +250,199 @@ Fix in `.github/workflows/build-apk.yml`:
   minutes; the list displays progressively and re-sorts as pages
   arrive.
 
+# PixEz Sort — v3.8 (build authorized by Reita 2026-12-07 15:17)
+
+- [incident 2026-12-07] His cache dropped from ~8,000 entries
+  / 32.2 MB to 894 entries / 3.4 MB (he recalls it once being
+  ~80 MB). App updates do not wipe the cache by design; the
+  only mass-deletion path is pruneUnseen, so a "completed"
+  pass must have pruned against a seen set of ~894 — i.e. a
+  pass whose population was truncated/filtered was treated as
+  complete. PREPARED fix: pruneUnseen now refuses to prune
+  when the seen set is smaller than half the cached entries
+  for that restrict (guard inside the cache, so both call
+  sites are covered). File: lib/models/bookmark_cache.dart.
+  The lost entries are re-collected by the resumable full
+  sync; no data other than the cache copy was lost (the
+  bookmarks themselves live on Pixiv).
+  Follow-up hardening PREPARED the same day: saves are now
+  atomic (write .tmp, snapshot the previous good file to
+  .bak, rename over) and load() falls back to the .bak file
+  when the main file is unreadable; the sync status line
+  falls back to the persisted lastAnySyncAt after an app
+  restart (「前回同期 M/D HH:MM」). Files:
+  lib/models/bookmark_cache.dart,
+  lib/page/user/bookmark/bookmark_page.dart.
+
+- [decided 2026-12-07] Tag membership refresh cadence: up
+  to v3.7 it only ran with full passes (auto full = weekly),
+  so tags changed on the web/other apps could stay stale
+  for a week. He pointed out membership alone should be
+  light, and asked for the change. PREPARED: the tag phase
+  now runs after light syncs too, made cheap by a count
+  check — a tag whose API count matches its cached
+  membership count is skipped; only changed tags are
+  re-fetched, with membership reconciled both ways (works
+  that lost a tag lose it in the cache; tags that vanished
+  from the API list are stripped). A full re-fetch of every
+  tag every time would NOT have been light (hundreds of
+  tags × their lists), hence the count check. Files:
+  lib/lighting/lighting_store.dart.
+  Known blind spot, accepted by him 2026-12-07: a same-count
+  tag swap fixed outside the app (one work untagged, another
+  tagged, count unchanged) is invisible to the count check
+  and only heals at the next full pass. In-app edits are
+  recorded directly and never go stale. A round-robin
+  re-verification of a few unchanged tags per sync was
+  offered and declined ("そんなことあんまりない").
+  Follow-up the same day at his ask ("手動でそのタグ直し
+  できる？"): PREPARED a manual escape hatch — while a tag
+  view is open, the ⋮ menu gains 「このタグの所属を更新」,
+  which force-re-fetches just that tag's membership
+  (bypassing the count check), reconciles removals, and
+  swaps the corrected list in. Files:
+  lib/models/bookmark_cache.dart (request flags),
+  lib/lighting/lighting_store.dart
+  (_refreshTagMembershipInBackground + serve-path hook),
+  lib/page/user/bookmark/bookmark_page.dart (menu item).
+  The item is ALWAYS listed in the menu, greyed out unless
+  a tag is selected — his worry was the fix-rebuild loop if
+  it silently didn't appear; this way a missing item
+  unambiguously means an old build, not a hidden condition.
+
+- [requested 2026-12-07] The bookmark page's button strip
+  scrolls horizontally on its own (his ask: swiping the
+  strip currently switches tabs ブックマーク → Watch list).
+  PREPARED: the strip is wrapped in a horizontal
+  SingleChildScrollView (centered via a min-width
+  ConstrainedBox when it fits). Drags starting on the strip
+  scroll the strip; drags elsewhere still switch tabs. This
+  also ends the overflow class of bug where a long
+  work-tag filter label could push the ⋮ menu off screen.
+  File: lib/page/user/bookmark/bookmark_page.dart
+  (BookmarkPage's strip; the nested page's similar strip is
+  untouched — it has no cache UI).
+
+- [requested 2026-12-07] Tag list declutter: one-work tags
+  make the main tag list ugly. PREPARED: display controls
+  on the tag page — a sort toggle (件数の多い順 / 名前順,
+  default 多い順; equal counts fall back to name order) and
+  a 「1件のタグを隠す」 switch (list only; suggestions are
+  unaffected). Both persist in UserSetting. Name order uses
+  a kana-normalized key (katakana folded to hiragana);
+  kanji-initial tags cluster after the kana ones in
+  codepoint order — Pixiv gives no readings, so sorting
+  kanji by pronunciation is impossible (explained to him).
+  The same ordering now applies to the suggestion strips.
+  Files: lib/store/user_setting.dart,
+  lib/page/user/bookmark/tag/user_bookmark_tag_page.dart.
+
+- [bug found 2026-12-07] The プロセカ tag view showed only
+  works he had re-tagged inside this app. Root cause:
+  _syncBookmarkTags enumerated only the FIRST page of the
+  tag-names endpoint (~30 tags; the code comment admitted
+  pagination was ignored), and プロセカ sits deep in his
+  tag list, so its membership was never collected — the
+  cache knew the tag only from in-app edits. A background
+  sync finishing while the tag view was open then swapped
+  the display to that incomplete cache query. PREPARED
+  fixes: (1) _syncBookmarkTags pages the tag-names endpoint
+  to the end before collecting; (2) the background sync's
+  completion no longer swaps a tag view to the cache query
+  unless that tag's collection is complete. File:
+  lib/lighting/lighting_store.dart. (On the installed build
+  the workaround is to open the tag view and let it page to
+  the end once, which collects the membership directly.)
+
+- [requested 2026-12-07] A 「最新だけ更新」 button beside the
+  full refresh. PREPARED: new ⋮ menu item that requests the
+  light difference pass (newest pages until two consecutive
+  pages hold nothing new, 50-page cap; counts of recent
+  works refresh along the way). It bypasses the 6-hour
+  throttle, never escalates into a full pass even when one
+  is due, and asks for no confirmation (the confirmation
+  guards only the heavy full pass). Files:
+  lib/models/bookmark_cache.dart (request flags),
+  lib/lighting/lighting_store.dart (gate + full-pass
+  suppression), lib/page/user/bookmark/bookmark_page.dart
+  (menu item).
+
+- [decided 2026-12-07] Automatic sync interval: 6 hours
+  for BOTH the bookmark cache and the tag-list cache (he
+  floated 1–2h, then 5h, then settled on 6h for both).
+  PREPARED: the v3.7 gate in _tryServeFromCache compares
+  against 6 * 3600 * 1000 instead of 24h, and the tag
+  page's freshness window is 6 hours. Files:
+  lib/lighting/lighting_store.dart,
+  lib/page/user/bookmark/tag/user_bookmark_tag_page.dart.
+
+- [requested 2026-12-07] Main tag screen suggestions only
+  covered the tag pages he had scrolled into existence —
+  プロセカ sits deep in his tag list, so it never suggested
+  until he paged it in by hand. PREPARED: while the tag page
+  is open, the rest of the current tab's tag list pages in
+  automatically in the background at the configured fetch
+  interval (also re-triggered on tab switch and on typing),
+  so suggestions cover the whole list. File:
+  lib/page/user/bookmark/tag/user_bookmark_tag_page.dart.
+  Extended the same day at his suggestion ("それもキャッシュ
+  で保存しておく？"): the full tag list (name + API count,
+  per restrict) is now also persisted in a tiny JSON file
+  (pixez_sort_bookmark_tags_<userId>.json, tens of KB —
+  "そんなに容量食わん"), seeded into the stores on page
+  open so suggestions are complete from the first keystroke,
+  and rewritten whenever a paging pass reaches the end of
+  the API list. New file: lib/models/bookmark_tag_cache.dart
+  (atomic tmp+rename save, per-user singleton like the
+  bookmark cache).
+
+- [confirmed 2026-12-07] The two tag searches stay separate
+  by design (his words: main screen = 独自タグのみ, filter =
+  全体): the main tag screen's suggestions/counts come from
+  his bookmark tags ONLY (never work tags), while the
+  作品タグで絞る filter searches everything (work tags +
+  his tags). The v3.8 preparations already follow this
+  split; no change needed.
+
+- [requested 2026-12-07] The 作品タグで絞る free-text filter
+  did not feel like partial matching to him, and space-
+  separated AND did not work at all (the whole string was
+  treated as one substring). PREPARED: query()'s workTag
+  condition now splits the input on half/full-width spaces
+  and ANDs the terms — each term must substring-match the
+  work's tags or his bookmark tags. The main bookmark-tag
+  filter deliberately stays a single substring (a tag name
+  may itself contain a space). File:
+  lib/models/bookmark_cache.dart.
+
+- [requested 2026-12-07] The ⋮ menu's 「キャッシュを全件更新」
+  is too easy to tap by accident (he may have started the
+  fateful refresh himself). PREPARED: it now asks first —
+  a confirmation dialog with his wording 「本当に全件更新し
+  ますか？」 (キャンセル / 更新する); the refresh only starts
+  on 更新する. File:
+  lib/page/user/bookmark/bookmark_page.dart.
+
+Pending requests collected 2026-12-07 (he explicitly said not
+to start a build yet):
+
+- Main bookmark-tag search (UserBookmarkTagPage, not the
+  additional-tag filter): suggestions while typing, WITH
+  counts — his definition of the count: how many works in his
+  bookmarks carry that tag. PREPARED: the page now computes
+  per-tag counts from the local bookmark cache (complete and
+  instant) and shows cache-based suggestions (substring,
+  count-desc, top 8, tap to choose) per restrict tab, falling
+  back to the existing API-store suggestions when the cache
+  has nothing. File:
+  lib/page/user/bookmark/tag/user_bookmark_tag_page.dart.
+- The "refresh bookmark counts of works posted within the
+  last 30 days" idea was from the v4 search-cache design; on
+  the bookmark side, count refreshes ride on the difference
+  check, which v3.7 already throttled to once a day — told
+  him so 2026-12-07; no separate change prepared unless he
+  asks again.
+
 # PixEz Sort — v3.7 (prepared 2026-12-07, NOT pushed)
 
 - [requested 2026-12-07] The automatic background sync is
