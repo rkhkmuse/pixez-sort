@@ -103,7 +103,16 @@ class _BookmarkPageState extends State<BookmarkPage> {
       }
       return '同期中 ${cache.syncPages}ページ・新規${cache.syncAdded}件';
     }
-    if (cache.lastSyncFinishedAt == 0) return null;
+    if (cache.lastSyncFinishedAt == 0) {
+      // PixEz Sort (v3.8): the runtime stamp dies with the app
+      // process, which made the status line vanish after a
+      // restart even though a sync had run. Fall back to the
+      // persisted last-sync time.
+      if (cache.lastAnySyncAt == 0) return null;
+      final at =
+          DateTime.fromMillisecondsSinceEpoch(cache.lastAnySyncAt);
+      return '前回同期 ${_twoDigits(at.month)}/${_twoDigits(at.day)} ${_twoDigits(at.hour)}:${_twoDigits(at.minute)}';
+    }
     final at = DateTime.fromMillisecondsSinceEpoch(
         cache.lastSyncFinishedAt);
     final hhmm = '${_twoDigits(at.hour)}:${_twoDigits(at.minute)}';
@@ -215,6 +224,34 @@ class _BookmarkPageState extends State<BookmarkPage> {
       SnackBar(
           content: Text('キャッシュJSONを書き出しました（共有先で保存してください）')),
     );
+  }
+
+  // PixEz Sort (v3.8): the full-refresh menu item sits where a
+  // stray tap lands easily, so it asks first (his wording).
+  Future<void> _confirmFullRefresh() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('キャッシュを全件更新'),
+        content: Text('本当に全件更新しますか？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text('キャンセル'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text('更新する'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    BookmarkCache.requestFullSync(widget.id);
+    setState(() {
+      futureGet = _makeSource();
+    });
+    _refreshCacheInfo();
   }
 
   // PixEz Sort (v3.6): let the user tune the automatic fetch
@@ -331,10 +368,22 @@ class _BookmarkPageState extends State<BookmarkPage> {
           ),
           Padding(
             padding: const EdgeInsets.only(top: 2.0),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
+            // PixEz Sort (v3.8): the button strip scrolls
+            // sideways on its own (his ask) — a long work-tag
+            // filter label no longer pushes the ⋮ menu off
+            // screen (the v3.2 failure mode). Drags starting
+            // on the strip scroll the strip; drags elsewhere
+            // still switch tabs (ブックマーク ↔ Watch list).
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: MediaQuery.of(context).size.width,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
                 // PixEz Sort (v1): bookmark-count sort toggle.
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4.0),
@@ -392,12 +441,25 @@ class _BookmarkPageState extends State<BookmarkPage> {
                     icon: Icon(Icons.more_vert),
                     tooltip: 'キャッシュ操作',
                     onSelected: (value) {
-                      if (value == 'refresh') {
-                        BookmarkCache.requestFullSync(widget.id);
+                      if (value == 'recent') {
+                        // Light pass: no confirmation (the
+                        // confirmation guards the full pass).
+                        BookmarkCache.requestRecentSync(widget.id);
                         setState(() {
                           futureGet = _makeSource();
                         });
                         _refreshCacheInfo();
+                      } else if (value == 'tagrefresh') {
+                        if (currentTag != null) {
+                          BookmarkCache.requestTagRefresh(
+                              widget.id, restrict, currentTag!);
+                          setState(() {
+                            futureGet = _makeSource();
+                          });
+                          _refreshCacheInfo();
+                        }
+                      } else if (value == 'refresh') {
+                        _confirmFullRefresh();
                       } else if (value == 'export') {
                         _exportCacheJson();
                       } else if (value == 'interval') {
@@ -405,6 +467,20 @@ class _BookmarkPageState extends State<BookmarkPage> {
                       }
                     },
                     itemBuilder: (context) => [
+                      // Always listed (greyed out unless a
+                      // tag is selected) so its presence is
+                      // verifiable at a glance — a missing item
+                      // then unambiguously means an old build,
+                      // not a hidden condition.
+                      PopupMenuItem(
+                        value: 'tagrefresh',
+                        enabled: currentTag != null,
+                        child: Text('このタグの所属を更新'),
+                      ),
+                      PopupMenuItem(
+                        value: 'recent',
+                        child: Text('最新だけ更新'),
+                      ),
                       PopupMenuItem(
                         value: 'refresh',
                         child: Text('キャッシュを全件更新'),
@@ -421,6 +497,8 @@ class _BookmarkPageState extends State<BookmarkPage> {
                     ],
                   ),
               ],
+                ),
+              ),
             ),
           ),
           // PixEz Sort (v3.4): always-visible cache readout —
