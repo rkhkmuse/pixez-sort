@@ -21,6 +21,7 @@ import 'package:pixez/exts.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/bookmark_cache.dart';
 import 'package:pixez/models/glance_illust_persist.dart';
+import 'package:pixez/models/illust_bookmark_tags_response.dart';
 import 'package:pixez/models/illust.dart';
 import 'package:pixez/models/recommend.dart';
 import 'package:pixez/network/api_client.dart';
@@ -172,6 +173,20 @@ abstract class _LightingStoreBase with Store {
       // least once (see BookmarkCache.completedTagSyncs). The old
       // check — any entry carrying the tag — let a half-collected
       // membership pose as the complete sorted result.
+      // PixEz Sort (v3.8): a manual per-tag refresh serves the
+      // cached view immediately and re-fetches that tag's
+      // membership in the background, swapping the corrected
+      // list in when it lands.
+      if (tag != null &&
+          BookmarkCache.consumeTagRefreshRequest(
+              source.bookmarkUserId!, _cacheRestrict, tag)) {
+        _fillFromCache(cache);
+        nextUrl = null;
+        refreshing = false;
+        easyRefreshController?.finishRefresh(IndicatorResult.success);
+        _refreshTagMembershipInBackground(cache, tag);
+        return true;
+      }
       if (tag != null && !cache.isTagSyncComplete(_cacheRestrict, tag)) {
         return false;
       }
@@ -179,13 +194,16 @@ abstract class _LightingStoreBase with Store {
       nextUrl = null;
       refreshing = false;
       easyRefreshController?.finishRefresh(IndicatorResult.success);
-      // PixEz Sort (v3.7): throttle the automatic sync to about
-      // once a day (new bookmarks are only a few a day; checking
-      // on every open was friction). A manual full-sync request
-      // always overrides the throttle.
+      // PixEz Sort (v3.7): throttle the automatic sync (new
+      // bookmarks are only a few a day; checking on every open
+      // was friction). A manual full-sync request always
+      // overrides the throttle.
+      // PixEz Sort (v3.8): the interval is 6 hours (his call,
+      // 2026-12-07 — down from v3.7's 24 hours).
       if (BookmarkCache.fullSyncRequested(source.bookmarkUserId!) ||
+          BookmarkCache.recentSyncRequested(source.bookmarkUserId!) ||
           DateTime.now().millisecondsSinceEpoch - cache.lastAnySyncAt >
-              24 * 3600 * 1000) {
+              6 * 3600 * 1000) {
         _syncBookmarkCacheInBackground();
       }
       return true;
@@ -335,6 +353,12 @@ abstract class _LightingStoreBase with Store {
       // restarts from page one on every open, re-reading entries
       // the cache already has until the rate limit bites.
       final manualFull = BookmarkCache.consumeFullSyncRequest(userId);
+      // PixEz Sort (v3.8): a manual "recent only" request runs
+      // the light pass even when a full pass would be due —
+      // the button promises recent-only. (A manual full
+      // request still wins if both are somehow pending.)
+      final manualRecent =
+          BookmarkCache.consumeRecentSyncRequest(userId);
       final autoFullDue = cache.lastFullSyncAt == 0 ||
           now - cache.lastFullSyncAt > 7 * 24 * 3600 * 1000;
       // PixEz Sort (v3.6): a pass holding a resume checkpoint
@@ -344,6 +368,7 @@ abstract class _LightingStoreBase with Store {
           cache.fullSyncRestrict == restrict;
       full = manualFull ||
           (autoFullDue &&
+              !manualRecent &&
               (hasCheckpoint ||
                   now - cache.lastFullSyncAttemptAt >
                       24 * 3600 * 1000));
@@ -415,10 +440,30 @@ abstract class _LightingStoreBase with Store {
         cache.fullSyncRestrict = restrict;
         cache.fullSyncSeenIds = seen;
       }
+      if (!full) {
+        // PixEz Sort (v3.8): light syncs refresh tag membership
+        // too — cheap thanks to the count check inside
+        // _syncBookmarkTags. (Up to v3.7 membership only moved
+        // with full passes, so tags changed elsewhere could
+        // stay stale for a week.)
+        cache.syncPhase = 'tags';
+        await _syncBookmarkTags(cache);
+      }
       cache.lastSyncCompleted = true;
       cache.lastAnySyncAt = DateTime.now().millisecondsSinceEpoch;
       await cache.saveNow();
-      if (_cacheMode) _fillFromCache(cache);
+      if (_cacheMode) {
+        // PixEz Sort (v3.8): never swap a tag view whose
+        // membership collection has not completed over to the
+        // cache query — the cache only knows a handful of that
+        // tag's works (e.g. in-app edits) and the broader
+        // network list on screen would collapse to those.
+        final viewTag = source.bookmarkTag;
+        if (viewTag == null ||
+            cache.isTagSyncComplete(restrict, viewTag)) {
+          _fillFromCache(cache);
+        }
+      }
     } catch (e) {
       // Sync is best-effort; the cached view stays usable. The
       // stop is still recorded (v3.6) so the page can say why,
@@ -449,32 +494,114 @@ abstract class _LightingStoreBase with Store {
     }
   }
 
+  bool _tagRefreshRunning = false;
+
+  // PixEz Sort (v3.8): force-refresh ONE tag's membership —
+  // re-fetch its full list, upsert with the tag, reconcile
+  // removals, mark the tag complete, and swap the display in.
+  Future<void> _refreshTagMembershipInBackground(
+      BookmarkCache cache, String tag) async {
+    if (_tagRefreshRunning) return;
+    _tagRefreshRunning = true;
+    final restrict = _cacheRestrict;
+    try {
+      final fetchedIds = <int>{};
+      var reachedEnd = false;
+      var pages = 0;
+      Response res = await apiClient.getBookmarksIllust(
+          source.bookmarkUserId!, restrict, tag);
+      while (true) {
+        final recommend = Recommend.fromJson(res.data);
+        cache.upsertAll(recommend.illusts, restrict, addTag: tag);
+        fetchedIds.addAll(recommend.illusts.map((e) => e.id));
+        pages++;
+        final next = recommend.nextUrl;
+        if (next == null || next.isEmpty) {
+          reachedEnd = true;
+          break;
+        }
+        if (pages >= 200) break;
+        await Future.delayed(
+            Duration(milliseconds: userSetting.fetchIntervalMs));
+        res = await apiClient.getNext(next);
+      }
+      if (reachedEnd) {
+        for (final e in cache.entries) {
+          if (e.restrict == restrict &&
+              e.myTags.contains(tag) &&
+              !fetchedIds.contains(e.illust.id)) {
+            e.myTags.remove(tag);
+          }
+        }
+        cache.markTagSyncComplete(restrict, tag);
+      }
+      await cache.saveNow();
+      if (_cacheMode && source.bookmarkTag == tag) {
+        _fillFromCache(cache);
+      }
+    } catch (e) {
+      // best effort: the cached view stays as it was
+    } finally {
+      _tagRefreshRunning = false;
+    }
+  }
+
   // PixEz Sort (v3): bookmark-tag membership is collected by
   // fetching each tag's list once (the plain list response does not
-  // carry the user's bookmark tags). Tag list pagination of the
-  // tag-names endpoint itself is ignored for now.
+  // carry the user's bookmark tags).
+  // PixEz Sort (v3.8): the tag-names endpoint is paged to the
+  // end first. Up to v3.7 only its first page (~30 tags) was
+  // enumerated, so a tag deep in the list (his プロセカ) never got
+  // its membership collected at all — its tag view could only
+  // show works whose tag was learned another way (in-app edits).
+  // The phase also runs after light syncs now (his ask), made
+  // cheap by a count check: a tag whose API count still matches
+  // its cached membership count is skipped, only changed tags
+  // are re-fetched, and their membership is reconciled both
+  // ways (a work that lost the tag loses it in the cache too).
   Future<void> _syncBookmarkTags(BookmarkCache cache) async {
     final userId = source.bookmarkUserId!;
     final restrict = _cacheRestrict;
     try {
       final resp = await apiClient.getUserBookmarkTagsIllust(userId,
           restrict: restrict);
-      cache.syncTagTotal = resp.bookmarkTags.length;
+      final allTags = <BookmarkTag>[...resp.bookmarkTags];
+      var nextTagUrl = resp.nextUrl;
+      while (nextTagUrl != null && nextTagUrl.isNotEmpty) {
+        await Future.delayed(
+          Duration(milliseconds: userSetting.fetchIntervalMs));
+        final r = await apiClient.getNext(nextTagUrl);
+        final parsed = IllustBookmarkTagsResponse.fromJson(r.data);
+        allTags.addAll(parsed.bookmarkTags);
+        nextTagUrl = parsed.nextUrl;
+      }
+      cache.syncTagTotal = allTags.length;
       cache.syncTagIndex = 0;
-      for (final tag in resp.bookmarkTags) {
+      final apiTagNames = allTags.map((t) => t.name).toSet();
+      for (final tag in allTags) {
         cache.syncTagIndex++;
         // PixEz Sort (v3.5): isolate each tag's pass — one tag
         // hitting the rate limit no longer aborts the remaining
         // tags — and record which tags' passes reached the end.
         try {
+          final cachedCount = cache.entries
+              .where((e) =>
+                  e.restrict == restrict && e.myTags.contains(tag.name))
+              .length;
+          if (cachedCount == tag.count &&
+              cache.isTagSyncComplete(restrict, tag.name)) {
+            continue; // unchanged: skip the re-fetch
+          }
           var pages = 0;
           var reachedEnd = false;
+          final fetchedIds = <int>{};
           Response res =
               await apiClient.getBookmarksIllust(userId, restrict, tag.name);
           while (true) {
             final recommend = Recommend.fromJson(res.data);
             cache.upsertAll(recommend.illusts, restrict,
                 addTag: tag.name);
+            fetchedIds.addAll(recommend.illusts.map((e) => e.id));
             pages++;
             final next = recommend.nextUrl;
             if (next == null || next.isEmpty) {
@@ -489,6 +616,15 @@ abstract class _LightingStoreBase with Store {
             res = await apiClient.getNext(next);
           }
           if (reachedEnd) {
+            // Reconcile removals: works that no longer carry
+            // this tag lose it in the cache as well.
+            for (final e in cache.entries) {
+              if (e.restrict == restrict &&
+                  e.myTags.contains(tag.name) &&
+                  !fetchedIds.contains(e.illust.id)) {
+                e.myTags.remove(tag.name);
+              }
+            }
             cache.markTagSyncComplete(restrict, tag.name);
           }
         } catch (e) {
@@ -496,6 +632,15 @@ abstract class _LightingStoreBase with Store {
         }
         await Future.delayed(
           Duration(milliseconds: userSetting.fetchIntervalMs));
+      }
+      // Tags that vanished from the API list entirely (their
+      // last work was untagged) are stripped from this
+      // restrict's entries as well. Only reached when the
+      // tag-names paging above completed, so a partial list
+      // can never strip valid tags.
+      for (final e in cache.entries) {
+        if (e.restrict != restrict) continue;
+        e.myTags.removeWhere((t) => !apiTagNames.contains(t));
       }
     } catch (e) {
       // Tag membership is best-effort.
