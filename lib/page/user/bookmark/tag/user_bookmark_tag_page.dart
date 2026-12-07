@@ -22,6 +22,7 @@ import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/bookmark_cache.dart';
 import 'package:pixez/models/bookmark_tag_cache.dart';
+import 'package:pixez/models/illust_bookmark_tags_response.dart';
 import 'package:pixez/page/user/bookmark/tag/bookmark_tag_store.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
