@@ -250,7 +250,22 @@ Fix in `.github/workflows/build-apk.yml`:
   minutes; the list displays progressively and re-sorts as pages
   arrive.
 
-# PixEz Sort — v3.6 (prepared 2026-12-07, NOT pushed)
+# PixEz Sort — v3.7 (prepared 2026-12-07, NOT pushed)
+
+- [requested 2026-12-07] The automatic background sync is
+  throttled to about once a day. His words: the cache is
+  complete, so syncing on every open is friction — yet new
+  bookmarks (a few a day) should still be picked up. The
+  cache persists lastAnySyncAt (stamped when a sync finishes
+  cleanly); the cache-serve path starts the background sync
+  only when the last one is over 24 h old, or when a manual
+  full-sync request is pending (menu 「キャッシュを全件更新」
+  always works). Display is served from the cache either
+  way, so opens between syncs are fully local and calm.
+  Files: lib/models/bookmark_cache.dart,
+  lib/lighting/lighting_store.dart, version.txt, CHANGES.md.
+
+# PixEz Sort — v3.6 (pushed 2026-12-07; commits 3d6426d..4b67035; build #29)
 
 - [requested 2026-12-07] The automatic fetch interval is now
   user-configurable: UserSetting.fetchIntervalMs (persisted,
@@ -295,7 +310,7 @@ Fix in `.github/workflows/build-apk.yml`:
   lib/models/bookmark_cache.dart,
   lib/lighting/lighting_store.dart.
 
-# PixEz Sort — v3.5 (prepared 2026-12-07, NOT pushed)
+# PixEz Sort — v3.5 (pushed 2026-12-07; build #28 succeeded; superseded by v3.6)
 
 Reported on v3.4 (2026-12-07): opening the プロセカ bookmark-tag
 view fetched heavily and hit Pixiv's rate limit ("please
@@ -325,7 +340,7 @@ Fixes:
 Files: lib/models/bookmark_cache.dart,
 lib/lighting/lighting_store.dart, version.txt, CHANGES.md.
 
-# PixEz Sort — v3.4 (prepared 2026-12-07, NOT pushed)
+# PixEz Sort — v3.4 (pushed 2026-12-07; build #27 succeeded)
 
 Status: code is ready in the work copy, but the user asked to
 hold the build (2026-12-06 23:55) — first collect issues from
