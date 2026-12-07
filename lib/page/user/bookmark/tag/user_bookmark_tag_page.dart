@@ -20,6 +20,8 @@ import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/component/pixez_default_header.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
+import 'package:pixez/models/bookmark_cache.dart';
+import 'package:pixez/models/bookmark_tag_cache.dart';
 import 'package:pixez/page/user/bookmark/tag/bookmark_tag_store.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
@@ -43,6 +45,35 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
   late BookMarkTagStore _publicTagStore;
   late BookMarkTagStore _privateTagStore;
 
+  // PixEz Sort (v3.8, prepared — not built yet): tag suggestions
+  // with counts computed from the local bookmark cache (how
+  // many bookmarked works carry each of the user's tags), so
+  // suggestions are complete and instant instead of depending
+  // on how much of the API tag list has been paged in.
+  Map<String, int> _cacheTagCountsPublic = <String, int>{};
+  Map<String, int> _cacheTagCountsPrivate = <String, int>{};
+  bool _cacheLoaded = false;
+
+  Future<void> _loadCacheTagCounts() async {
+    final userId = int.parse(accountStore.now!.userId);
+    final cache = BookmarkCache.forUser(userId);
+    await cache.load();
+    final pub = <String, int>{};
+    final priv = <String, int>{};
+    for (final e in cache.entries) {
+      final map = e.restrict == 'private' ? priv : pub;
+      for (final t in e.myTags) {
+        map[t] = (map[t] ?? 0) + 1;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _cacheTagCountsPublic = pub;
+      _cacheTagCountsPrivate = priv;
+      _cacheLoaded = true;
+    });
+  }
+
   @override
   void initState() {
     _tabController = TabController(length: 2, vsync: this);
@@ -59,7 +90,13 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
     final userId = int.parse(accountStore.now!.userId);
     _publicTagStore = BookMarkTagStore(userId, _publicRefreshController);
     _privateTagStore = BookMarkTagStore(userId, _privateRefreshController);
+    _loadCacheTagCounts();
+    _loadPersistedTags();
+    _tabController.addListener(() {
+      if (!_tabController.indexIsChanging) _loadAllTagPages();
+    });
     super.initState();
+    _loadAllTagPages();
   }
 
   @override
@@ -73,6 +110,94 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
 
   BookMarkTagStore get _currentTagStore =>
       _tabController.index == 0 ? _publicTagStore : _privateTagStore;
+
+  bool _tagListFresh = false;
+
+  // PixEz Sort (v3.8): seed the stores from the persisted
+  // tag list so suggestions are complete from the first
+  // keystroke, before any API page has loaded.
+  Future<void> _loadPersistedTags() async {
+    final userId = int.parse(accountStore.now!.userId);
+    final tagCache = BookmarkTagCache.forUser(userId);
+    await tagCache.load();
+    if (!mounted) return;
+    // His tag list changes slowly; a copy saved within the
+    // last few hours is fresh enough, and the background
+    // re-paging below stands down (his ask: no frequent
+    // refreshes).
+    _tagListFresh = tagCache.savedAt > 0 &&
+        DateTime.now().millisecondsSinceEpoch - tagCache.savedAt <
+            6 * 60 * 60 * 1000;
+    if (_publicTagStore.bookmarkTags.isEmpty &&
+        tagCache.publicTags.isNotEmpty) {
+      _publicTagStore.bookmarkTags.addAll(tagCache.publicTags);
+    }
+    if (_privateTagStore.bookmarkTags.isEmpty &&
+        tagCache.privateTags.isNotEmpty) {
+      _privateTagStore.bookmarkTags.addAll(tagCache.privateTags);
+    }
+    setState(() {});
+  }
+
+  bool _loadingAllTagPages = false;
+
+  // PixEz Sort (v3.8): the suggestion strip only ever covered
+  // the tag pages the user had scrolled into existence — a
+  // tag deep in the list (his プロセカ sits far down) never
+  // became a suggestion until he paged it in by hand. Page
+  // the rest of the current tab's list in quietly, at the
+  // usual fetch pacing, while this page is open.
+  Future<void> _loadAllTagPages() async {
+    if (_loadingAllTagPages) return;
+    if (_tagListFresh) return;
+    _loadingAllTagPages = true;
+    try {
+      var waitedForFirstPage = 0;
+      var completed = false;
+      var pagedAny = false;
+      while (mounted) {
+        final store = _currentTagStore;
+        final next = store.nextUrl;
+        if (next != null && next.isNotEmpty) {
+          await Future.delayed(
+              Duration(milliseconds: userSetting.fetchIntervalMs));
+          if (!mounted) break;
+          final before = store.bookmarkTags.length;
+          await store.next();
+          pagedAny = true;
+          if (store.bookmarkTags.length == before) break;
+        } else if (store.bookmarkTags.isEmpty &&
+            waitedForFirstPage < 6) {
+          // the initial fetch() may still be in flight
+          waitedForFirstPage++;
+          await Future.delayed(const Duration(milliseconds: 600));
+        } else {
+          completed = next == null || next.isEmpty;
+          break;
+        }
+      }
+      // A pass that reached the end of the list refreshes
+      // the persisted tag cache for the next visit. (Only
+      // when this visit actually paged the API — never stamp
+      // a seeded list as freshly refreshed.)
+      if (completed && pagedAny && mounted) {
+        final store = _currentTagStore;
+        if (store.bookmarkTags.isNotEmpty) {
+          final userId = int.parse(accountStore.now!.userId);
+          final tagCache = BookmarkTagCache.forUser(userId);
+          tagCache.setTags(
+            _tabController.index == 0 ? 'public' : 'private',
+            store.bookmarkTags.toList(),
+          );
+          await tagCache.save();
+        }
+      }
+    } catch (e) {
+      // best effort: the pages that did arrive still serve
+    } finally {
+      _loadingAllTagPages = false;
+    }
+  }
 
   void _chooseTag(String tag) {
     Navigator.of(context).pop({
@@ -125,6 +250,7 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
                                 setState(() {
                                   _suggestedTag = v;
                                 });
+                                _loadAllTagPages();
                               },
                             ),
                           ),
@@ -166,19 +292,55 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
           Observer(
             builder: (_) {
               final query = _tagController.text.trim().toLowerCase();
+              // PixEz Sort (v3.8): prefer cache-based suggestions
+              // (complete, with per-tag bookmarked-work counts);
+              // fall back to the API store list when the cache
+              // has nothing for this restrict.
+              final cacheCounts = _tabController.index == 0
+                  ? _cacheTagCountsPublic
+                  : _cacheTagCountsPrivate;
+              if (_cacheLoaded && cacheCounts.isNotEmpty) {
+                if (query.isEmpty) return const SizedBox.shrink();
+                final entries = cacheCounts.entries
+                    .where((e) => e.key.toLowerCase().contains(query))
+                    .toList()
+                  ..sort((a, b) {
+                    final byCount = b.value.compareTo(a.value);
+                    if (byCount != 0) return byCount;
+                    return _compareTagNames(a.key, b.key);
+                  });
+                final top = entries.take(8).toList();
+                if (top.isEmpty) return const SizedBox.shrink();
+                return SizedBox(
+                  height: top.length * 48.0,
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final e in top)
+                        ListTile(
+                          dense: true,
+                          title: Text(e.key),
+                          trailing: Text(e.value.toString()),
+                          onTap: () => _chooseTag(e.key),
+                        ),
+                    ],
+                  ),
+                );
+              }
               final suggestions = _currentTagStore.bookmarkTags
                   .where((tag) => tag.name.toLowerCase().contains(query))
-                  .take(8)
-                  .toList();
-              if (query.isEmpty || suggestions.isEmpty) {
+                  .toList()
+                ..sort(_compareTagsForDisplay);
+              final topSuggestions = suggestions.take(8).toList();
+              if (query.isEmpty || topSuggestions.isEmpty) {
                 return const SizedBox.shrink();
               }
               return SizedBox(
-                height: suggestions.length * 48.0,
+                height: topSuggestions.length * 48.0,
                 child: ListView(
                   shrinkWrap: true,
                   children: [
-                    for (final tag in suggestions)
+                    for (final tag in topSuggestions)
                       ListTile(
                         dense: true,
                         title: Text(tag.name),
@@ -189,6 +351,36 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
                 ),
               );
             },
+          ),
+          // PixEz Sort (v3.8): tag list display controls —
+          // sort order (count / name) and hiding one-work
+          // tags, which otherwise clutter the list (his ask).
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 14.0),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () async {
+                    await userSetting.setTagListSortByCount(
+                        !userSetting.tagListSortByCount);
+                    setState(() {});
+                  },
+                  child: Text(userSetting.tagListSortByCount
+                      ? '並び: 件数の多い順'
+                      : '並び: 名前順'),
+                ),
+                Text('1件のタグを隠す',
+                    style: TextStyle(fontSize: 12)),
+                Switch(
+                  value: userSetting.hideSingleTags,
+                  onChanged: (v) async {
+                    await userSetting.setHideSingleTags(v);
+                    setState(() {});
+                  },
+                ),
+              ],
+            ),
           ),
           Expanded(
             child: TabBarView(
@@ -225,6 +417,37 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
       ],
     );
   }
+}
+
+// PixEz Sort (v3.8): display ordering for the bookmark-tag
+// list and suggestions. Name order compares a kana-normalized
+// key (katakana folded to hiragana, case folded) by code
+// unit. Kanji-initial tags cluster after the kana ones in
+// codepoint order: Pixiv provides no readings for tags, so
+// ordering kanji by pronunciation is not possible.
+String _tagSortKey(String name) {
+  final buf = StringBuffer();
+  for (final code in name.runes) {
+    if (code >= 0x30A1 && code <= 0x30F6) {
+      buf.writeCharCode(code - 0x60);
+    } else {
+      buf.writeCharCode(code);
+    }
+  }
+  return buf.toString().toLowerCase();
+}
+
+int _compareTagNames(String a, String b) =>
+    _tagSortKey(a).compareTo(_tagSortKey(b));
+
+// Count-descending (when enabled) with name order breaking
+// ties — his call: same-count tags line up in gojuuon order.
+int _compareTagsForDisplay(BookmarkTag a, BookmarkTag b) {
+  if (userSetting.tagListSortByCount) {
+    final byCount = b.count.compareTo(a.count);
+    if (byCount != 0) return byCount;
+  }
+  return _compareTagNames(a.name, b.name);
 }
 
 class NewWidget extends StatefulWidget {
@@ -264,6 +487,15 @@ class _NewWidgetState extends State<NewWidget> {
   Widget build(BuildContext context) {
     return Observer(
       builder: (_) {
+        // PixEz Sort (v3.8): display copy — optionally drop
+        // one-work tags, then order per the display setting.
+        // The store's own order (paging / persistence) is
+        // left untouched.
+        final visibleTags = widget.tagStore.bookmarkTags
+            .where(
+                (t) => !(userSetting.hideSingleTags && t.count <= 1))
+            .toList()
+          ..sort(_compareTagsForDisplay);
         return EasyRefresh(
           controller: widget.refreshController,
           refreshOnStart: true,
@@ -286,7 +518,7 @@ class _NewWidgetState extends State<NewWidget> {
                   }); //日语
                 },
               ),
-              for (var bookmarkTag in widget.tagStore.bookmarkTags)
+              for (var bookmarkTag in visibleTags)
                 ListTile(
                   title: Text(bookmarkTag.name),
                   trailing: Text(bookmarkTag.count.toString()),
