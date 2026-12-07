@@ -179,7 +179,15 @@ abstract class _LightingStoreBase with Store {
       nextUrl = null;
       refreshing = false;
       easyRefreshController?.finishRefresh(IndicatorResult.success);
-      _syncBookmarkCacheInBackground();
+      // PixEz Sort (v3.7): throttle the automatic sync to about
+      // once a day (new bookmarks are only a few a day; checking
+      // on every open was friction). A manual full-sync request
+      // always overrides the throttle.
+      if (BookmarkCache.fullSyncRequested(source.bookmarkUserId!) ||
+          DateTime.now().millisecondsSinceEpoch - cache.lastAnySyncAt >
+              24 * 3600 * 1000) {
+        _syncBookmarkCacheInBackground();
+      }
       return true;
     } catch (e) {
       return false;
@@ -408,6 +416,7 @@ abstract class _LightingStoreBase with Store {
         cache.fullSyncSeenIds = seen;
       }
       cache.lastSyncCompleted = true;
+      cache.lastAnySyncAt = DateTime.now().millisecondsSinceEpoch;
       await cache.saveNow();
       if (_cacheMode) _fillFromCache(cache);
     } catch (e) {
