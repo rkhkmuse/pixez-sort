@@ -69,6 +69,11 @@ class BookmarkCache {
   static bool consumeFullSyncRequest(int userId) =>
       _fullSyncRequests.remove(userId);
 
+  // PixEz Sort (v3.7): non-consuming peek, used to let a manual
+  // request override the once-a-day auto-sync throttle.
+  static bool fullSyncRequested(int userId) =>
+      _fullSyncRequests.contains(userId);
+
   final int userId;
 
   /// Always sorted by totalBookmarks DESC, illust id ASC.
@@ -92,6 +97,12 @@ class BookmarkCache {
 
   static String _tagKey(String restrict, String tag) =>
       '$restrict:$tag';
+
+  // PixEz Sort (v3.7): when any background sync last finished
+  // (epoch ms, persisted). The automatic sync is throttled to
+  // about once a day — new bookmarks are only a handful a day,
+  // and checking on every open was pure friction (his words).
+  int lastAnySyncAt = 0;
 
   // PixEz Sort (v3.6): resume checkpoint for an interrupted
   // full sync. Passes read newest-first, so an interrupted pass
@@ -155,6 +166,7 @@ class BookmarkCache {
             (data['lastFullSyncAt'] as num?)?.toInt() ?? 0;
         lastFullSyncAttemptAt =
             (data['lastFullSyncAttemptAt'] as num?)?.toInt() ?? 0;
+        lastAnySyncAt = (data['lastAnySyncAt'] as num?)?.toInt() ?? 0;
         completedTagSyncs = (data['completedTagSyncs'] as List<dynamic>? ??
                 <dynamic>[])
             .map((e) => e.toString())
@@ -192,6 +204,7 @@ class BookmarkCache {
       final data = jsonEncode(<String, dynamic>{
         'lastFullSyncAt': lastFullSyncAt,
         'lastFullSyncAttemptAt': lastFullSyncAttemptAt,
+        'lastAnySyncAt': lastAnySyncAt,
         'completedTagSyncs': completedTagSyncs.toList(),
         'fullSyncNextUrl': fullSyncNextUrl,
         'fullSyncRestrict': fullSyncRestrict,
