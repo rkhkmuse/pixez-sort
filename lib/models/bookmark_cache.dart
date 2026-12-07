@@ -74,6 +74,39 @@ class BookmarkCache {
   static bool fullSyncRequested(int userId) =>
       _fullSyncRequests.contains(userId);
 
+  // Manual "recent only" requests (v3.8, his ask): run the
+  // light difference pass now — newest pages until the pass
+  // reaches works the cache already knows — instead of a
+  // full traversal.
+  static final Set<int> _recentSyncRequests = <int>{};
+
+  static void requestRecentSync(int userId) =>
+      _recentSyncRequests.add(userId);
+
+  static bool consumeRecentSyncRequest(int userId) =>
+      _recentSyncRequests.remove(userId);
+
+  static bool recentSyncRequested(int userId) =>
+      _recentSyncRequests.contains(userId);
+
+  // Manual per-tag membership refresh requests (v3.8): force
+  // one tag's membership to be re-fetched, bypassing the
+  // count check (repairs e.g. a same-count tag swap fixed
+  // outside the app, which the count check cannot see).
+  static final Set<String> _tagRefreshRequests = <String>{};
+
+  static String _tagRefreshKey(
+          int userId, String restrict, String tag) =>
+      '$userId|$restrict|$tag';
+
+  static void requestTagRefresh(
+          int userId, String restrict, String tag) =>
+      _tagRefreshRequests.add(_tagRefreshKey(userId, restrict, tag));
+
+  static bool consumeTagRefreshRequest(
+          int userId, String restrict, String tag) =>
+      _tagRefreshRequests.remove(_tagRefreshKey(userId, restrict, tag));
+
   final int userId;
 
   /// Always sorted by totalBookmarks DESC, illust id ASC.
@@ -157,10 +190,23 @@ class BookmarkCache {
   Future<void> load() async {
     if (loaded) return;
     loaded = true; // set early: a failed load leaves an empty cache
+    final f = await _file();
+    if (await f.exists()) {
+      if (await _tryLoadFrom(f)) return;
+      // PixEz Sort (v3.8): the main file is unreadable (e.g.
+      // truncated by a killed save) — fall back to the backup
+      // instead of silently starting from an empty cache.
+      final bak = File('${f.path}.bak');
+      if (await bak.exists()) {
+        await _tryLoadFrom(bak);
+      }
+    }
+  }
+
+  Future<bool> _tryLoadFrom(File file) async {
     try {
-      final f = await _file();
-      if (await f.exists()) {
-        final data = jsonDecode(await f.readAsString())
+      {
+        final data = jsonDecode(await file.readAsString())
             as Map<String, dynamic>;
         lastFullSyncAt =
             (data['lastFullSyncAt'] as num?)?.toInt() ?? 0;
@@ -183,8 +229,10 @@ class BookmarkCache {
             .toList();
         _resort();
       }
+      return true;
     } catch (e) {
       entries = <CachedBookmark>[];
+      return false;
     }
   }
 
@@ -211,7 +259,21 @@ class BookmarkCache {
         'fullSyncSeenIds': fullSyncSeenIds.toList(),
         'entries': entries.map((e) => e.toJson()).toList(),
       });
-      await f.writeAsString(data);
+      // PixEz Sort (v3.8): write atomically and keep a backup.
+      // The old direct writeAsString could leave a truncated
+      // file if the app was killed mid-save (the file is tens
+      // of MB), and load() then silently started from empty —
+      // the likely cause of the 2026-12-07 cache loss
+      // (~8,000 entries -> 894). Now: write to .tmp, snapshot
+      // the current good file to .bak, then rename over.
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(data);
+      if (await f.exists()) {
+        try {
+          await f.copy('${f.path}.bak');
+        } catch (_) {}
+      }
+      await tmp.rename(f.path);
     } catch (e) {
       // Cache persistence must never break browsing.
     }
@@ -288,7 +350,20 @@ class BookmarkCache {
 
   /// Delete entries of [restrict] that a completed full pass did
   /// not see (they were un-bookmarked elsewhere).
+  ///
+  /// Safety guard (v3.8, after the 2026-12-07 incident where his
+  /// cache dropped from ~8,000 entries / 32 MB to 894 entries /
+  /// 3.4 MB): a pass that saw drastically fewer entries than the
+  /// cache holds for this restrict did not really traverse the
+  /// whole list — its population was truncated or filtered
+  /// somehow — and pruning against it wipes most of the cache.
+  /// Only prune when the seen population is at least half of
+  /// what the cache holds; a genuine external mass
+  /// un-bookmarking beyond that is far rarer than a bad pass.
   void pruneUnseen(String restrict, Set<int> seenIds) {
+    final current =
+        entries.where((e) => e.restrict == restrict).length;
+    if (current > 0 && seenIds.length < current ~/ 2) return;
     entries.removeWhere(
         (e) => e.restrict == restrict && !seenIds.contains(e.illust.id));
   }
@@ -310,10 +385,20 @@ class BookmarkCache {
           // tags. From the user's side both are just "tags" —
           // typing プロセカ must also surface works he tagged
           // プロセカ himself.
-          if (workTag != null &&
-              !e.illust.tags.any((t) => t.name.contains(workTag)) &&
-              !e.myTags.any((t) => t.contains(workTag))) {
-            return false;
+          // Space-separated terms are ANDed (v3.8, his request):
+          // "プロセカ ミク" must match works carrying both, each
+          // term as a substring of either tag kind. (The main
+          // bookmark-tag filter above stays a single substring —
+          // a tag name itself may contain a space.)
+          if (workTag != null) {
+            final terms = workTag
+                .split(RegExp(r'[\s　]+'))
+                .where((t) => t.isNotEmpty)
+                .toList();
+            final allMatch = terms.every((term) =>
+                e.illust.tags.any((t) => t.name.contains(term)) ||
+                e.myTags.any((t) => t.contains(term)));
+            if (!allMatch) return false;
           }
           return true;
         })
