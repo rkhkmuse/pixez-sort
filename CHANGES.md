@@ -647,3 +647,34 @@ Bookmark cache, per DESIGN_V3.md (single JSON per account):
 - illust_store.dart star(): in-app bookmark add upserts into the
   cache with the chosen tags; in-app un-bookmark removes the
   entry immediately.
+
+# PixEz Sort — v3.9 (requested by Reita 2026-12-07, built 2026-12-09)
+
+Four additions, all over the cached bookmark view / tag list:
+
+1. **Post-date filter** (his ask): `BookmarkCache.query()` gains
+   `dateFrom`/`dateTo`, compared against each entry's stored
+   `createDate`. Set from the ⋮ menu item 「投稿日で絞る」, which
+   opens a dialog with two date pickers (either end may stay
+   unset) and a clear action. The chosen end day is inclusive.
+2. **Hide low-bookmark works** (his ask): query gains
+   `hideAtOrBelow`; works with `totalBookmarks <= N` are
+   hidden. Set from 「ブクマ数の下限を設定」 — presets
+   100/500/1000/5000 or a free numeric input (never hard-coded).
+   Both filters ride the LightSource as plain fields
+   (`bookmarkDateFrom/To`, `bookmarkHideAtOrBelow`), are
+   summarized in the menu labels, and an always-visible
+   「絞り込み中: …」 line under the cache readout names the
+   active filters so hidden works never vanish silently.
+   The filters live in the ⋮ menu dialogs, not chips, so no
+   control can be pushed off-screen (v3.2 lesson).
+3. **Tag-list cache status on the tag page** (his ask):
+   a small line under the display controls shows
+   「タグ ○件 · 最終更新 M/D HH:MM」 for the current tab
+   (or 未保存 when no cache exists yet).
+4. **Sync refreshes the tag-list cache** (his ask): when
+   `_syncBookmarkTags` finishes enumerating the complete
+   tag-names list for a restrict, it also writes those
+   names+counts into `BookmarkTagCache`, so a bookmark sync
+   keeps the tag page's seed data fresh without the tag page
+   re-enumerating the same list.
