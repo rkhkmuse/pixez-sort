@@ -372,10 +372,35 @@ class BookmarkCache {
   /// Tag filters are partial (substring) matches (v3.3, user
   /// request): typing プロ also hits プロセカ and
   /// プロジェクトセカイ.
-  List<Illusts> query({String? restrict, String? myTag, String? workTag}) {
+  /// PixEz Sort (v3.9): dateFrom/dateTo filter by the work's
+  /// POST date (illust create_date, already stored in every
+  /// entry) — both bounds inclusive, compared as instants, so
+  /// the page passes the local start/end of the chosen days.
+  /// hideAtOrBelow hides works whose totalBookmarks is at or
+  /// below the threshold (his 「○○件以下を隠す」).
+  List<Illusts> query({
+    String? restrict,
+    String? myTag,
+    String? workTag,
+    DateTime? dateFrom,
+    DateTime? dateTo,
+    int? hideAtOrBelow,
+  }) {
     return entries
         .where((e) {
           if (restrict != null && e.restrict != restrict) return false;
+          if (hideAtOrBelow != null &&
+              e.illust.totalBookmarks <= hideAtOrBelow) {
+            return false;
+          }
+          if (dateFrom != null || dateTo != null) {
+            final posted = DateTime.tryParse(e.illust.createDate);
+            if (posted == null) return false;
+            if (dateFrom != null && posted.isBefore(dateFrom)) {
+              return false;
+            }
+            if (dateTo != null && posted.isAfter(dateTo)) return false;
+          }
           if (myTag != null &&
               !e.myTags.any((t) => t.contains(myTag))) {
             return false;
