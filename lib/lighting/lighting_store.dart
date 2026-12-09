@@ -20,6 +20,7 @@ import 'package:mobx/mobx.dart';
 import 'package:pixez/exts.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/bookmark_cache.dart';
+import 'package:pixez/models/bookmark_tag_cache.dart';
 import 'package:pixez/models/glance_illust_persist.dart';
 import 'package:pixez/models/illust_bookmark_tags_response.dart';
 import 'package:pixez/models/illust.dart';
@@ -57,6 +58,13 @@ abstract class LightSource {
   String? bookmarkRestrict;
   String? bookmarkTag; // page's selected bookmark tag, if any
   String? bookmarkWorkTag; // client-side work-tag filter, if any
+
+  // PixEz Sort (v3.9): more client-side filters over the cached
+  // view, set only by the user bookmark page. Plain fields for
+  // the same no-codegen reason as above.
+  DateTime? bookmarkDateFrom; // post-date range, inclusive
+  DateTime? bookmarkDateTo;
+  int? bookmarkHideAtOrBelow; // hide works with <= this many bookmarks
 }
 
 class ApiSource extends LightSource {
@@ -153,6 +161,9 @@ abstract class _LightingStoreBase with Store {
       restrict: source.bookmarkRestrict,
       myTag: source.bookmarkTag,
       workTag: source.bookmarkWorkTag,
+      dateFrom: source.bookmarkDateFrom,
+      dateTo: source.bookmarkDateTo,
+      hideAtOrBelow: source.bookmarkHideAtOrBelow,
     );
     iStores
       ..clear()
@@ -577,6 +588,20 @@ abstract class _LightingStoreBase with Store {
       }
       cache.syncTagTotal = allTags.length;
       cache.syncTagIndex = 0;
+      // PixEz Sort (v3.9): this pass has just enumerated the
+      // complete tag list (names + counts) for this restrict —
+      // hand it to the tag-list cache as well, so a bookmark
+      // sync also refreshes what the tag page seeds from,
+      // instead of the tag page re-enumerating the same list
+      // on its own (his ask, 2026-12-07).
+      try {
+        final tagCache = BookmarkTagCache.forUser(userId);
+        await tagCache.load();
+        tagCache.setTags(restrict, allTags);
+        await tagCache.save();
+      } catch (e) {
+        // best effort: membership collection continues
+      }
       final apiTagNames = allTags.map((t) => t.name).toSet();
       for (final tag in allTags) {
         cache.syncTagIndex++;
