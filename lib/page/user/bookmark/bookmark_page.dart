@@ -65,6 +65,14 @@ class _BookmarkPageState extends State<BookmarkPage> {
   // bookmark view (null = no filter).
   String? workTagFilter;
 
+  // PixEz Sort (v3.9): post-date range filter (either end may
+  // be null) and the hide-low-bookmarks threshold (works with
+  // at most this many bookmarks are hidden), both over the
+  // cached view only.
+  DateTime? dateFromFilter;
+  DateTime? dateToFilter;
+  int? hideCountFilter;
+
   // PixEz Sort (v3.4): bookmark cache size readout for the header
   // (entry count + JSON file size), refreshed on page open and
   // after cache-affecting actions. Null until first measured.
@@ -126,6 +134,63 @@ class _BookmarkPageState extends State<BookmarkPage> {
   static String _withCommas(int v) => v.toString().replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
 
+  // PixEz Sort (v3.9): '2024/1/1〜2024/12/31' style label for
+  // the current post-date filter (open ends show as 〜のみ).
+  String _dateRangeLabel() {
+    String fmt(DateTime d) => '${d.year}/${d.month}/${d.day}';
+    if (dateFromFilter != null && dateToFilter != null) {
+      return '${fmt(dateFromFilter!)}〜${fmt(dateToFilter!)}';
+    }
+    if (dateFromFilter != null) return '${fmt(dateFromFilter!)}〜';
+    if (dateToFilter != null) return '〜${fmt(dateToFilter!)}';
+    return '';
+  }
+
+  // PixEz Sort (v3.9): one-line summary of the active view
+  // filters, shown under the cache readout so a hidden-works
+  // filter can never silently swallow part of the list.
+  String? _activeFilterText() {
+    final parts = <String>[];
+    if (dateFromFilter != null || dateToFilter != null) {
+      parts.add('投稿日 ${_dateRangeLabel()}');
+    }
+    if (hideCountFilter != null) {
+      parts.add('ブクマ数 ${_withCommas(hideCountFilter!)}件以下を非表示');
+    }
+    if (parts.isEmpty) return null;
+    return '絞り込み中: ${parts.join(' · ')}';
+  }
+
+  Future<void> _showDateFilterDialog() async {
+    final result = await showDialog<({DateTime? from, DateTime? to})>(
+      context: context,
+      builder: (_) => _DateRangeFilterDialog(
+        initialFrom: dateFromFilter,
+        initialTo: dateToFilter,
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      dateFromFilter = result.from;
+      dateToFilter = result.to;
+      futureGet = _makeSource();
+    });
+  }
+
+  Future<void> _showMinCountDialog() async {
+    final result = await showDialog<({int? value})>(
+      context: context,
+      builder: (_) => _MinBookmarkCountDialog(
+        initialValue: hideCountFilter,
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      hideCountFilter = result.value;
+      futureGet = _makeSource();
+    });
+  }
+
   // Builds the bookmark source, carrying the current sort toggle.
   // Recreating the source is what makes LightingList refetch (and,
   // with the flag on, present the loaded items in bookmark order).
@@ -145,7 +210,15 @@ class _BookmarkPageState extends State<BookmarkPage> {
       ..bookmarkUserId = widget.id
       ..bookmarkRestrict = restrictValue ?? restrict
       ..bookmarkTag = tag ?? currentTag
-      ..bookmarkWorkTag = workTagFilter;
+      ..bookmarkWorkTag = workTagFilter
+      // PixEz Sort (v3.9): the chosen end day is inclusive, so
+      // the source carries its last moment.
+      ..bookmarkDateFrom = dateFromFilter
+      ..bookmarkDateTo = dateToFilter == null
+          ? null
+          : DateTime(dateToFilter!.year, dateToFilter!.month,
+              dateToFilter!.day, 23, 59, 59)
+      ..bookmarkHideAtOrBelow = hideCountFilter;
   }
 
   @override
@@ -464,6 +537,10 @@ class _BookmarkPageState extends State<BookmarkPage> {
                         _exportCacheJson();
                       } else if (value == 'interval') {
                         _showIntervalDialog();
+                      } else if (value == 'datefilter') {
+                        _showDateFilterDialog();
+                      } else if (value == 'mincount') {
+                        _showMinCountDialog();
                       }
                     },
                     itemBuilder: (context) => [
@@ -488,6 +565,25 @@ class _BookmarkPageState extends State<BookmarkPage> {
                       PopupMenuItem(
                         value: 'export',
                         child: Text('キャッシュJSONを書き出す'),
+                      ),
+                      // PixEz Sort (v3.9): the two view filters
+                      // live in this menu (opened as dialogs) —
+                      // as chips they could push the ⋮ button
+                      // off-screen (the v3.2 lesson). The labels
+                      // carry the current setting so an active
+                      // filter is visible before opening.
+                      PopupMenuItem(
+                        value: 'datefilter',
+                        child: Text(dateFromFilter == null &&
+                                dateToFilter == null
+                            ? '投稿日で絞る'
+                            : '投稿日: ${_dateRangeLabel()}'),
+                      ),
+                      PopupMenuItem(
+                        value: 'mincount',
+                        child: Text(hideCountFilter == null
+                            ? 'ブクマ数の下限を設定'
+                            : 'ブクマ数: ${_withCommas(hideCountFilter!)}件以下を隠す'),
                       ),
                       PopupMenuItem(
                         value: 'interval',
@@ -529,6 +625,14 @@ class _BookmarkPageState extends State<BookmarkPage> {
                     if (_syncStatusText != null)
                       Text(
                         _syncStatusText!,
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(fontSize: 11),
+                      ),
+                    if (_activeFilterText() != null)
+                      Text(
+                        _activeFilterText()!,
                         style: Theme.of(context)
                             .textTheme
                             .bodySmall
@@ -1016,6 +1120,188 @@ class _BookMarkNestedPageState extends State<BookMarkNestedPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+// PixEz Sort (v3.9): post-date range picker for the cached
+// bookmark view. Two date buttons (either may stay unset for
+// an open-ended range) plus a clear action; OK returns the
+// chosen range, and clearing returns (from: null, to: null).
+class _DateRangeFilterDialog extends StatefulWidget {
+  final DateTime? initialFrom;
+  final DateTime? initialTo;
+
+  const _DateRangeFilterDialog({this.initialFrom, this.initialTo});
+
+  @override
+  State<_DateRangeFilterDialog> createState() =>
+      _DateRangeFilterDialogState();
+}
+
+class _DateRangeFilterDialogState extends State<_DateRangeFilterDialog> {
+  DateTime? _from;
+  DateTime? _to;
+
+  @override
+  void initState() {
+    super.initState();
+    _from = widget.initialFrom;
+    _to = widget.initialTo;
+  }
+
+  String _fmt(DateTime? d) =>
+      d == null ? '未設定' : '${d.year}/${d.month}/${d.day}';
+
+  Future<void> _pick(bool isFrom) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: (isFrom ? _from : _to) ?? now,
+      firstDate: DateTime(2007, 9),
+      lastDate: now,
+    );
+    if (picked == null) return;
+    setState(() {
+      if (isFrom) {
+        _from = picked;
+      } else {
+        _to = picked;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('投稿日で絞る'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            title: Text('開始日'),
+            trailing: Text(_fmt(_from)),
+            onTap: () => _pick(true),
+          ),
+          ListTile(
+            title: Text('終了日'),
+            trailing: Text(_fmt(_to)),
+            onTap: () => _pick(false),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context)
+              .pop((from: null, to: null)),
+          child: Text('クリア'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('キャンセル'),
+        ),
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop((from: _from, to: _to)),
+          child: Text('OK'),
+        ),
+      ],
+    );
+  }
+}
+
+// PixEz Sort (v3.9): threshold picker for hiding low-bookmark
+// works. Preset choices plus a free numeric input (his ask:
+// the number is typed or selected, never hard-coded). The
+// custom field wins when it holds a valid number.
+class _MinBookmarkCountDialog extends StatefulWidget {
+  final int? initialValue;
+
+  const _MinBookmarkCountDialog({this.initialValue});
+
+  @override
+  State<_MinBookmarkCountDialog> createState() =>
+      _MinBookmarkCountDialogState();
+}
+
+class _MinBookmarkCountDialogState
+    extends State<_MinBookmarkCountDialog> {
+  static const List<int> _presets = [100, 500, 1000, 5000];
+  int? _selected;
+  final TextEditingController _customController =
+      TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.initialValue;
+    if (_selected != null && !_presets.contains(_selected)) {
+      _customController.text = _selected.toString();
+    }
+  }
+
+  @override
+  void dispose() {
+    _customController.dispose();
+    super.dispose();
+  }
+
+  int? _effectiveValue() {
+    final custom = int.tryParse(_customController.text.trim());
+    if (custom != null && custom > 0) return custom;
+    return _selected;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('ブクマ数の下限'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            RadioListTile<int?>(
+              title: Text('隠さない'),
+              value: null,
+              groupValue: _selected,
+              onChanged: (v) => setState(() {
+                _selected = v;
+                _customController.clear();
+              }),
+            ),
+            for (final p in _presets)
+              RadioListTile<int?>(
+                title: Text('$p件以下を隠す'),
+                value: p,
+                groupValue: _selected,
+                onChanged: (v) => setState(() {
+                  _selected = v;
+                  _customController.clear();
+                }),
+              ),
+            TextField(
+              controller: _customController,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: '自由入力（件数）',
+                hintText: '例: 300',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('キャンセル'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context)
+              .pop((value: _effectiveValue())),
+          child: Text('OK'),
+        ),
+      ],
     );
   }
 }
