@@ -114,6 +114,20 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
 
   bool _tagListFresh = false;
 
+  String _tagCacheSavedLabel() {
+    final at = DateTime.fromMillisecondsSinceEpoch(_tagCacheSavedAt);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${at.month}/${at.day} ${two(at.hour)}:${two(at.minute)}';
+  }
+
+  // PixEz Sort (v3.9): tag-list cache status for the small
+  // line under the display controls (his ask: make the tag
+  // cache's freshness visible) — counts per restrict plus
+  // when the cache file was last saved.
+  int _tagCachePublicCount = 0;
+  int _tagCachePrivateCount = 0;
+  int _tagCacheSavedAt = 0;
+
   // PixEz Sort (v3.8): seed the stores from the persisted
   // tag list so suggestions are complete from the first
   // keystroke, before any API page has loaded.
@@ -129,6 +143,9 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
     _tagListFresh = tagCache.savedAt > 0 &&
         DateTime.now().millisecondsSinceEpoch - tagCache.savedAt <
             6 * 60 * 60 * 1000;
+    _tagCachePublicCount = tagCache.publicTags.length;
+    _tagCachePrivateCount = tagCache.privateTags.length;
+    _tagCacheSavedAt = tagCache.savedAt;
     if (_publicTagStore.bookmarkTags.isEmpty &&
         tagCache.publicTags.isNotEmpty) {
       _publicTagStore.bookmarkTags.addAll(tagCache.publicTags);
@@ -191,6 +208,13 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
             store.bookmarkTags.toList(),
           );
           await tagCache.save();
+          if (mounted) {
+            setState(() {
+              _tagCachePublicCount = tagCache.publicTags.length;
+              _tagCachePrivateCount = tagCache.privateTags.length;
+              _tagCacheSavedAt = tagCache.savedAt;
+            });
+          }
         }
       }
     } catch (e) {
@@ -381,6 +405,22 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
                   },
                 ),
               ],
+            ),
+          ),
+          // PixEz Sort (v3.9): tag-list cache status line —
+          // how many tags the persisted list holds for the
+          // current tab and when it was last saved, so its
+          // freshness is visible at a glance (his ask).
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 14.0),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Text(
+                _tagCacheSavedAt == 0
+                    ? 'タグ一覧キャッシュ未保存'
+                    : 'タグ ${_tabController.index == 0 ? _tagCachePublicCount : _tagCachePrivateCount}件 · 最終更新 ${_tagCacheSavedLabel()}',
+                style: TextStyle(fontSize: 11, color: Colors.grey),
+              ),
             ),
           ),
           Expanded(
